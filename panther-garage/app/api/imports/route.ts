@@ -69,7 +69,7 @@ export async function GET(request: Request) {
     supabase
       .from("inventory_import_items")
       .select(
-        "id,import_id,source_file,source_sheet,source_row,source_role,original_name,original_reference,original_model,quantity,unit_cost,suggested_sell,stock_purchase_value,potential_sales_value,recalculated_stock_value,compatibility,category,proposed_sku,decision,review_status,matched_product_id,approved_selling_price,approved_category,approved_compatibility,notes,has_blocking_conflict,applied,applied_batch_id,applied_movement_id,errors,created_at,updated_at",
+        "id,import_id,source_file,source_sheet,source_row,source_role,original_name,original_reference,original_model,supplier_reference,poi,quantity,unit_cost,suggested_sell,stock_purchase_value,potential_sales_value,recalculated_stock_value,compatibility,category,proposed_sku,decision,review_status,matched_product_id,approved_selling_price,approved_category,approved_compatibility,notes,has_blocking_conflict,applied,applied_batch_id,applied_movement_id,errors,created_at,updated_at",
       )
       .eq("import_id", selected.id)
       .order("source_role", { ascending: true })

@@ -18,6 +18,8 @@ export type SourceItem = {
   originalName: string;
   originalReference: string | null;
   originalModel: string | null;
+  supplierReference?: string | null;
+  poi?: string | null;
   quantity: number | null;
   unitCost: number | null;
   suggestedSell: number | null;
@@ -98,6 +100,8 @@ export function buildStagingPayload() {
     original_name: item.originalName,
     original_reference: item.originalReference,
     original_model: item.originalModel,
+    supplier_reference: item.supplierReference ?? item.originalReference,
+    poi: item.poi ?? item.originalModel,
     quantity: item.quantity,
     unit_cost: item.unitCost,
     suggested_sell: item.suggestedSell,

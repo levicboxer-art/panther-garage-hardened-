@@ -22,6 +22,8 @@ type Role = "BOSS" | "EMPLOYEE";
 type InventoryRow = {
   id: string;
   sku: string;
+  supplier_reference?: string | null;
+  poi?: string | null;
   name: string;
   category: string | null;
   brand: string | null;
@@ -49,6 +51,8 @@ type FormState = {
   id?: string;
   name: string;
   sku: string;
+  supplier_reference: string;
+  poi: string;
   category: string;
   brand: string;
   description: string;
@@ -85,6 +89,8 @@ const blankForm: FormState = {
   mode: "create",
   name: "",
   sku: "",
+  supplier_reference: "",
+  poi: "",
   category: "UNCLASSIFIED",
   brand: "",
   description: "",
@@ -197,6 +203,8 @@ export default function InventoryWorkspace({
       const haystack = [
         row.name,
         row.sku,
+        row.supplier_reference,
+        row.poi,
         row.category,
         row.compatibility,
         row.brand,
@@ -248,6 +256,8 @@ export default function InventoryWorkspace({
       id: row.id,
       name: row.name,
       sku: row.sku,
+      supplier_reference: row.supplier_reference || "",
+      poi: row.poi || "",
       category: row.category || "UNCLASSIFIED",
       brand: row.brand || "",
       description: row.description || "",
@@ -347,6 +357,8 @@ export default function InventoryWorkspace({
 
       const payload: Record<string, any> = {
         name: form.name,
+        supplier_reference: form.supplier_reference,
+        poi: form.poi,
         category: form.category || "UNCLASSIFIED",
         brand: form.brand,
         description: form.description,
@@ -516,7 +528,7 @@ export default function InventoryWorkspace({
             <Search size={15} className="muted" />
             <input
               className="w-44 bg-transparent text-sm outline-none"
-              placeholder="Name, SKU, category, compatibility…"
+              placeholder="Part name, Stock ID, supplier reference, POI…"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
@@ -570,13 +582,13 @@ export default function InventoryWorkspace({
           <table>
             <thead>
               <tr>
-                <th>PRODUCT</th>
+                <th>PART / STOCK ID</th>
                 <th>CATEGORY / COMPATIBILITY</th>
                 <th>ON HAND</th>
                 <th>AVAILABLE</th>
                 <th>RESERVED</th>
-                {canEdit ? <th>PURCHASE COST</th> : null}
-                <th>SELLING PRICE</th>
+                {canEdit ? <th>BUY / UNIT</th> : null}
+                <th>SUGGESTED SELL / UNIT</th>
                 {canEdit ? <th>STOCK VALUE</th> : null}
                 <th>REORDER</th>
                 <th>STATUS</th>
@@ -606,7 +618,11 @@ export default function InventoryWorkspace({
                         />
                         <div className="min-w-0">
                           <div className="font-semibold">{row.name}</div>
-                          <div className="text-[10px] muted">{row.sku}</div>
+                          <div className="text-[10px] muted">Stock ID: {row.sku}</div>
+                          {row.supplier_reference && (
+                            <div className="mt-1 text-[10px] muted">Supplier ref: {row.supplier_reference}</div>
+                          )}
+                          {row.poi && <div className="text-[10px] muted">POI: {row.poi}</div>}
                         </div>
                       </div>
                     </td>
@@ -702,7 +718,7 @@ export default function InventoryWorkspace({
                 <div className="tag text-red-200">BOSS ONLY · PERMANENT REMOVAL</div>
                 <h3 id="remove-product-title" className="mt-2 text-xl font-bold">Remove product?</h3>
                 <p className="mt-1 text-sm">{removeTarget.name}</p>
-                <p className="mt-1 text-xs muted">SKU: {removeTarget.sku}</p>
+                <p className="mt-1 text-xs muted">Stock ID: {removeTarget.sku}</p>
               </div>
               <button
                 type="button"
@@ -827,7 +843,7 @@ export default function InventoryWorkspace({
               </label>
 
               <label className="text-xs muted">
-                Internal SKU / reference
+                Stock ID
                 <input
                   className="field mt-2"
                   value={form.sku}
@@ -851,6 +867,26 @@ export default function InventoryWorkspace({
                     <option key={item} value={item} />
                   ))}
                 </datalist>
+              </label>
+
+              <label className="text-xs muted">
+                Supplier reference
+                <input
+                  className="field mt-2"
+                  value={form.supplier_reference}
+                  onChange={(event) => setForm({ ...form, supplier_reference: event.target.value })}
+                  placeholder="Optional supplier / part reference"
+                />
+              </label>
+
+              <label className="text-xs muted">
+                POI
+                <input
+                  className="field mt-2"
+                  value={form.poi}
+                  onChange={(event) => setForm({ ...form, poi: event.target.value })}
+                  placeholder="Optional item POI / model code"
+                />
               </label>
 
               <label className="text-xs muted">

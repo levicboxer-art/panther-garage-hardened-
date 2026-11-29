@@ -40,6 +40,8 @@ type ImportItem = {
   original_name: string;
   original_reference: string | null;
   original_model: string | null;
+  supplier_reference: string | null;
+  poi: string | null;
   quantity: number | null;
   unit_cost: number | string | null;
   suggested_sell: number | string | null;
@@ -225,7 +227,14 @@ export default function ImportWorkspace() {
           return false;
         }
         if (!term) return true;
-        return [item.original_name, item.original_reference, item.original_model, item.proposed_sku]
+        return [
+          item.original_name,
+          item.original_reference,
+          item.original_model,
+          item.supplier_reference,
+          item.poi,
+          item.proposed_sku,
+        ]
           .filter(Boolean)
           .join(" ")
           .toLowerCase()
@@ -722,7 +731,7 @@ export default function ImportWorkspace() {
                   <Search size={15} className="muted" />
                   <input
                     className="w-44 bg-transparent text-sm outline-none"
-                    placeholder="Name, reference, SKU…"
+                    placeholder="Part name, supplier reference, Stock ID…"
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
                     aria-label="Search staged rows"
@@ -782,9 +791,12 @@ export default function ImportWorkspace() {
                         <td className="min-w-[220px]">
                           <div className="font-semibold">{item.original_name}</div>
                           <div className="text-[10px] muted">
-                            {item.original_reference || item.proposed_sku || "No reference"}
-                            {item.original_model ? ` · ${item.original_model}` : ""}
+                            Stock ID: {item.proposed_sku || "—"}
                           </div>
+                          {item.supplier_reference && (
+                            <div className="text-[10px] muted">Supplier ref: {item.supplier_reference}</div>
+                          )}
+                          {item.poi && <div className="text-[10px] muted">POI: {item.poi}</div>}
                           {item.has_blocking_conflict && (
                             <span className="badge badge-red mt-2">BLOCKING CONFLICT</span>
                           )}

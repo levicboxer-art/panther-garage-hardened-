@@ -5,7 +5,7 @@ import { staffInventorySummary } from "@/lib/inventory-summary";
 export const dynamic = "force-dynamic";
 
 const BASE_PRODUCT_COLUMNS =
-  "id,sku,name,category,brand,description,compatibility,unit,image_url,selling_price,minimum_stock,active,created_at,updated_at";
+  "id,sku,name,category,supplier_reference,poi,brand,description,compatibility,unit,image_url,selling_price,minimum_stock,active,created_at,updated_at";
 const DETAIL_PRODUCT_COLUMNS = `${BASE_PRODUCT_COLUMNS},price_status,keywords,source_kind`;
 const COMPATIBILITY_VALUES = ["SPIRO ELECTRIC", "AMPERSAND ELECTRIC", "FUEL-POWERED", "UNIVERSAL", "UNCONFIRMED"];
 
@@ -224,6 +224,8 @@ export async function POST(request: Request) {
     sku,
     name,
     category,
+    supplier_reference: String(body.supplier_reference || "").trim() || null,
+    poi: String(body.poi || "").trim() || null,
     brand: String(body.brand || "").trim() || null,
     description: String(body.description || "").trim() || null,
     compatibility,
@@ -242,6 +244,8 @@ export async function POST(request: Request) {
       sku,
       name,
       category,
+      supplier_reference: record.supplier_reference,
+      poi: record.poi,
       brand: record.brand,
       description: record.description,
       compatibility,
@@ -295,6 +299,10 @@ export async function PATCH(request: Request) {
   if (body.category !== undefined) {
     update.category = String(body.category || "").trim() || "UNCLASSIFIED";
   }
+  if (body.supplier_reference !== undefined) {
+    update.supplier_reference = String(body.supplier_reference || "").trim() || null;
+  }
+  if (body.poi !== undefined) update.poi = String(body.poi || "").trim() || null;
   if (body.brand !== undefined) update.brand = String(body.brand || "").trim() || null;
   if (body.description !== undefined) {
     update.description = String(body.description || "").trim() || null;
