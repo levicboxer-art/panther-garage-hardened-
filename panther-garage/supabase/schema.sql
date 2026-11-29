@@ -1603,3 +1603,402 @@ begin
 end;
 $$;
 revoke all on function public.pgms_notify_low_stock() from public, anon, authenticated;
+-- Add optional repair/service details to the sale record while leaving existing
+-- workshop jobs intact for open cases and their status history.
+alter table public.sales
+  add column if not exists service_performed boolean not null default false,
+  add column if not exists service_fee numeric(14,2) not null default 0 check (service_fee >= 0),
+  add column if not exists mechanic_name text,
+  add column if not exists motorcycle_plate text,
+  add column if not exists service_description text;
+
+-- The live schema keeps unit_cost non-null and records uncertainty explicitly in cost_known.
+alter table public.sale_items
+  add column if not exists item_type text not null default 'INVENTORY'
+    check (item_type in ('INVENTORY','USED'));
+alter table public.sale_items alter column product_id drop not null;
+alter table public.sale_items add column if not exists cost_known boolean not null default true;
+
+create or replace function public.create_pos_sale_v2(
+  p_customer_id uuid,
+  p_items jsonb,
+  p_payment_method text,
+  p_amount_paid numeric,
+  p_discount numeric default 0,
+  p_notes text default null,
+  p_service_performed boolean default false,
+  p_service_fee numeric default 0,
+  p_mechanic_name text default null,
+  p_motorcycle_plate text default null,
+  p_service_description text default null
+) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_sale_id uuid := gen_random_uuid();
+  v_invoice text;
+  v_subtotal numeric(14,2) := 0;
+  v_total numeric(14,2);
+  v_item jsonb;
+  v_item_type text;
+  v_product public.products%rowtype;
+  v_qty integer;
+  v_price numeric(14,2);
+  v_cost numeric(14,2);
+  v_manual_cost numeric(14,2);
+  v_description text;
+  v_alloc record;
+begin
+  if not public.is_pgms_staff() then raise exception 'Not authorized'; end if;
+  if jsonb_typeof(p_items) is distinct from 'array' then
+    raise exception 'Sale items must be an array';
+  end if;
+  if jsonb_array_length(p_items) < 1 or jsonb_array_length(p_items) > 100 then
+    raise exception 'Add between 1 and 100 sale items';
+  end if;
+  if p_payment_method is null or p_payment_method not in ('CASH','MOBILE_MONEY','BANK_TRANSFER','CARD','CREDIT') then
+    raise exception 'Invalid payment method';
+  end if;
+  if p_discount is null or p_discount < 0 or p_discount > 100000000 then raise exception 'Discount is invalid'; end if;
+  if p_amount_paid is null or p_amount_paid < 0 or p_amount_paid > 100000000 then raise exception 'Amount paid is invalid'; end if;
+  if p_customer_id is not null and not exists(select 1 from public.customers where id=p_customer_id) then raise exception 'Customer not found'; end if;
+
+  if coalesce(p_service_performed,false) then
+    if coalesce(p_service_fee,0) < 0 or p_service_fee > 100000000 then raise exception 'Service fee is invalid'; end if;
+    if nullif(trim(coalesce(p_mechanic_name,'')),'') is null or length(trim(p_mechanic_name)) > 120 then
+      raise exception 'Enter the mechanic name for this service';
+    end if;
+    if nullif(trim(coalesce(p_motorcycle_plate,'')),'') is null or length(trim(p_motorcycle_plate)) > 32 then
+      raise exception 'Enter the motorcycle plate for this service';
+    end if;
+    if length(trim(coalesce(p_service_description,''))) > 240 then raise exception 'Service description is too long'; end if;
+  elsif coalesce(p_service_fee,0) <> 0 or nullif(trim(coalesce(p_mechanic_name,'')),'') is not null
+      or nullif(trim(coalesce(p_motorcycle_plate,'')),'') is not null
+      or nullif(trim(coalesce(p_service_description,'')),'') is not null then
+    raise exception 'Service details require service to be selected';
+  end if;
+
+  -- Validate and calculate before creating the invoice; transaction rollback protects stock.
+  for v_item in select value from jsonb_array_elements(p_items) loop
+    v_item_type := coalesce(v_item->>'item_type','');
+    v_qty := coalesce(nullif(v_item->>'quantity','')::integer,0);
+    if v_qty < 1 or v_qty > 1000 then raise exception 'Each quantity must be a positive whole number'; end if;
+
+    if v_item_type = 'INVENTORY' then
+      select * into v_product from public.products
+        where id=(v_item->>'product_id')::uuid and active=true;
+      if not found then raise exception 'A selected product is unavailable'; end if;
+      if v_product.selling_price <= 0 then raise exception 'Set a selling price for % before selling',v_product.name; end if;
+      v_price := coalesce(nullif(v_item->>'unit_price','')::numeric, v_product.selling_price);
+      if v_price <= 0 or v_price > 100000000 then raise exception 'Sale price is invalid'; end if;
+      if v_price < v_product.selling_price then raise exception 'Sale price cannot be below the listed price'; end if;
+      v_subtotal := v_subtotal + (v_price * v_qty);
+    elsif v_item_type = 'USED' then
+      v_description := trim(coalesce(v_item->>'product_name',''));
+      if length(v_description) < 2 or length(v_description) > 200 then raise exception 'Enter a used part description (2 to 200 characters)'; end if;
+      v_price := coalesce(nullif(v_item->>'unit_price','')::numeric,0);
+      if v_price <= 0 or v_price > 100000000 then raise exception 'Used part price is invalid'; end if;
+      v_manual_cost := nullif(v_item->>'unit_cost','')::numeric;
+      if v_manual_cost is not null and (v_manual_cost < 0 or v_manual_cost > 100000000) then raise exception 'Used part cost is invalid'; end if;
+      v_subtotal := v_subtotal + (v_price * v_qty);
+    else
+      raise exception 'Choose a stock item or a used/non-stock item';
+    end if;
+  end loop;
+
+  v_subtotal := v_subtotal + case when coalesce(p_service_performed,false) then coalesce(p_service_fee,0) else 0 end;
+  v_total := v_subtotal - p_discount;
+  if v_total < 0 then raise exception 'Discount cannot exceed the invoice subtotal'; end if;
+  if p_amount_paid > v_total then raise exception 'Amount paid cannot exceed invoice total'; end if;
+  if p_payment_method <> 'CREDIT' and p_amount_paid <> v_total then
+    raise exception 'For non-credit payments, amount paid must equal the total';
+  end if;
+
+  v_invoice := 'PG-' || to_char(clock_timestamp(),'YYMMDD-HH24MISS') || '-' || upper(substr(replace(v_sale_id::text,'-',''),1,6));
+  insert into public.sales(id,invoice_number,customer_id,payment_method,subtotal,discount,total,amount_paid,balance_due,notes,sold_by,
+    service_performed,service_fee,mechanic_name,motorcycle_plate,service_description)
+  values(v_sale_id,v_invoice,p_customer_id,p_payment_method,v_subtotal,p_discount,v_total,p_amount_paid,
+    greatest(v_total-p_amount_paid,0),nullif(trim(p_notes),''),auth.uid(),coalesce(p_service_performed,false),
+    case when coalesce(p_service_performed,false) then coalesce(p_service_fee,0) else 0 end,
+    case when coalesce(p_service_performed,false) then nullif(trim(p_mechanic_name),'') else null end,
+    case when coalesce(p_service_performed,false) then nullif(trim(p_motorcycle_plate),'') else null end,
+    case when coalesce(p_service_performed,false) then nullif(trim(p_service_description),'') else null end);
+
+  for v_item in select value from jsonb_array_elements(p_items) loop
+    v_item_type := v_item->>'item_type';
+    v_qty := (v_item->>'quantity')::integer;
+    if v_item_type = 'INVENTORY' then
+      select * into v_product from public.products where id=(v_item->>'product_id')::uuid and active=true for update;
+      v_price := coalesce(nullif(v_item->>'unit_price','')::numeric, v_product.selling_price);
+      v_cost := 0;
+      for v_alloc in select * from public.consume_stock_fifo(v_product.id,v_qty,'SALE','SALE',v_sale_id) loop
+        v_cost := v_cost + (v_alloc.unit_cost * v_alloc.quantity_consumed);
+      end loop;
+      insert into public.sale_items(sale_id,product_id,product_name,sku,quantity,unit_price,unit_cost,line_total,item_type,cost_known)
+      values(v_sale_id,v_product.id,v_product.name,v_product.sku,v_qty,v_price,v_cost/v_qty,v_price*v_qty,'INVENTORY',true);
+    else
+      v_description := trim(v_item->>'product_name');
+      v_price := (v_item->>'unit_price')::numeric;
+      v_manual_cost := nullif(v_item->>'unit_cost','')::numeric;
+      insert into public.sale_items(sale_id,product_id,product_name,sku,quantity,unit_price,unit_cost,line_total,item_type,cost_known)
+      values(v_sale_id,null,v_description,'USED-NONSTOCK',v_qty,v_price,coalesce(v_manual_cost,0),v_price*v_qty,'USED',v_manual_cost is not null);
+    end if;
+  end loop;
+
+  insert into public.audit_logs(actor_id,action,entity_type,entity_id,after_data)
+  values(auth.uid(),'SALE_CREATED','sale',v_sale_id,jsonb_build_object(
+    'invoice_number',v_invoice,'total',v_total,'payment_method',p_payment_method,
+    'service_performed',coalesce(p_service_performed,false),'service_fee',case when coalesce(p_service_performed,false) then coalesce(p_service_fee,0) else 0 end,
+    'item_count',jsonb_array_length(p_items)));
+  return v_sale_id;
+end; $$;
+
+revoke all on function public.create_pos_sale_v2(uuid,jsonb,text,numeric,numeric,text,boolean,numeric,text,text,text) from public;
+grant execute on function public.create_pos_sale_v2(uuid,jsonb,text,numeric,numeric,text,boolean,numeric,text,text,text) to authenticated;
+
+-- Consolidated schema addition: employee shift sessions (migration 027)
+-- 027: Employee shifts are explicit authenticated sessions, not inferred calendar-day windows.
+-- Existing rows and legacy RPCs remain untouched. New application RPC wrappers attach work to
+-- an explicit employee shift, preventing old Production code sharing this database from being
+-- attributed to a concurrently open Preview shift.
+
+create table if not exists public.staff_shifts (
+  id uuid primary key default gen_random_uuid(),
+  employee_id uuid not null references public.profiles(id) on delete cascade,
+  employee_name text not null default '',
+  started_at timestamptz not null default clock_timestamp(),
+  ended_at timestamptz,
+  ended_by uuid references public.profiles(id),
+  created_at timestamptz not null default now(),
+  constraint staff_shifts_valid_window check (ended_at is null or ended_at >= started_at)
+);
+
+create unique index if not exists staff_shifts_one_open_per_employee_idx
+  on public.staff_shifts(employee_id) where ended_at is null;
+create index if not exists staff_shifts_employee_started_idx
+  on public.staff_shifts(employee_id, started_at desc);
+
+alter table public.staff_shifts enable row level security;
+create policy "staff read own shifts" on public.staff_shifts
+  for select to authenticated
+  using (public.is_pgms_boss() or employee_id = auth.uid());
+grant select on public.staff_shifts to authenticated;
+
+alter table public.sales
+  add column if not exists shift_id uuid references public.staff_shifts(id) on delete set null;
+alter table public.repair_jobs
+  add column if not exists shift_id uuid references public.staff_shifts(id) on delete set null;
+alter table public.repair_status_history
+  add column if not exists shift_id uuid references public.staff_shifts(id) on delete set null;
+create index if not exists sales_shift_created_idx on public.sales(shift_id, created_at desc) where shift_id is not null;
+create index if not exists repair_jobs_shift_received_idx on public.repair_jobs(shift_id, received_at desc) where shift_id is not null;
+create index if not exists repair_status_history_shift_created_idx on public.repair_status_history(shift_id, created_at desc) where shift_id is not null;
+
+create or replace function public.start_employee_shift()
+returns public.staff_shifts
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_shift public.staff_shifts%rowtype;
+begin
+  if auth.uid() is null or not public.is_pgms_staff() then
+    raise exception 'Not authorized';
+  end if;
+  if not exists (
+    select 1 from public.profiles
+    where id = auth.uid() and active = true and role = 'EMPLOYEE'
+  ) then
+    raise exception 'Only an active employee can start an employee shift';
+  end if;
+
+  -- Serialize same-employee starts; the partial unique index is the final concurrency guard.
+  perform pg_advisory_xact_lock(hashtextextended(auth.uid()::text, 27027));
+  select * into v_shift
+  from public.staff_shifts
+  where employee_id = auth.uid() and ended_at is null
+  order by started_at desc
+  limit 1
+  for update;
+  if found then return v_shift; end if;
+
+  insert into public.staff_shifts(employee_id, employee_name)
+  select id, coalesce(nullif(trim(full_name), ''), 'Staff member')
+  from public.profiles
+  where id = auth.uid() and active = true and role = 'EMPLOYEE'
+  returning * into v_shift;
+  if not found then raise exception 'Active employee profile not found'; end if;
+  return v_shift;
+end;
+$$;
+
+create or replace function public.end_employee_shift()
+returns public.staff_shifts
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_shift public.staff_shifts%rowtype;
+begin
+  if auth.uid() is null or not public.is_pgms_staff() then
+    raise exception 'Not authorized';
+  end if;
+  if not exists (
+    select 1 from public.profiles
+    where id = auth.uid() and active = true and role = 'EMPLOYEE'
+  ) then
+    raise exception 'Only an active employee can end an employee shift';
+  end if;
+
+  update public.staff_shifts
+  set ended_at = clock_timestamp(), ended_by = auth.uid()
+  where employee_id = auth.uid() and ended_at is null
+  returning * into v_shift;
+  return v_shift;
+end;
+$$;
+
+revoke all on function public.start_employee_shift() from public;
+revoke all on function public.end_employee_shift() from public;
+grant execute on function public.start_employee_shift() to authenticated;
+grant execute on function public.end_employee_shift() to authenticated;
+
+-- The updated Preview uses this wrapper for employee sales. It delegates to the unchanged
+-- checkout RPC, then links the completed sale in the same transaction under a locked session.
+create or replace function public.create_pos_sale_for_shift(
+  p_shift_id uuid,
+  p_customer_id uuid,
+  p_items jsonb,
+  p_payment_method text,
+  p_amount_paid numeric,
+  p_discount numeric,
+  p_notes text,
+  p_service_performed boolean,
+  p_service_fee numeric,
+  p_mechanic_name text,
+  p_motorcycle_plate text,
+  p_service_description text
+) returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_sale_id uuid;
+begin
+  if auth.uid() is null or not public.is_pgms_staff() then raise exception 'Not authorized'; end if;
+  if not exists (select 1 from public.profiles where id = auth.uid() and active = true and role = 'EMPLOYEE') then
+    raise exception 'Only an active employee can create a shift-linked sale';
+  end if;
+  perform 1 from public.staff_shifts
+    where id = p_shift_id and employee_id = auth.uid() and ended_at is null
+    for update;
+  if not found then raise exception 'Active employee shift not found'; end if;
+
+  v_sale_id := public.create_pos_sale_v2(
+    p_customer_id, p_items, p_payment_method, p_amount_paid, p_discount, p_notes,
+    p_service_performed, p_service_fee, p_mechanic_name, p_motorcycle_plate, p_service_description
+  );
+  update public.sales set shift_id = p_shift_id
+    where id = v_sale_id and sold_by = auth.uid();
+  if not found then raise exception 'Could not link the sale to the active employee shift'; end if;
+  return v_sale_id;
+end;
+$$;
+revoke all on function public.create_pos_sale_for_shift(uuid,uuid,jsonb,text,numeric,numeric,text,boolean,numeric,text,text,text) from public;
+grant execute on function public.create_pos_sale_for_shift(uuid,uuid,jsonb,text,numeric,numeric,text,boolean,numeric,text,text,text) to authenticated;
+
+-- The original intake RPC remains available to the older Production application. The new
+-- Preview wrapper links only requests that explicitly use this shift-aware endpoint.
+create or replace function public.create_repair_job_for_shift(
+  p_shift_id uuid,
+  p_customer_id uuid,
+  p_motorcycle_make text,
+  p_motorcycle_model text,
+  p_registration_number text,
+  p_reported_issue text,
+  p_assigned_to uuid,
+  p_labour_fee numeric,
+  p_parts jsonb,
+  p_notes text default null
+) returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_job_id uuid;
+begin
+  if auth.uid() is null or not public.is_pgms_staff() then raise exception 'Not authorized'; end if;
+  if not exists (select 1 from public.profiles where id = auth.uid() and active = true and role = 'EMPLOYEE') then
+    raise exception 'Only an active employee can create a shift-linked repair intake';
+  end if;
+  perform 1 from public.staff_shifts
+    where id = p_shift_id and employee_id = auth.uid() and ended_at is null
+    for update;
+  if not found then raise exception 'Active employee shift not found'; end if;
+
+  v_job_id := public.create_repair_job(
+    p_customer_id, p_motorcycle_make, p_motorcycle_model, p_registration_number,
+    p_reported_issue, p_assigned_to, p_labour_fee, p_parts, p_notes
+  );
+  update public.repair_jobs set shift_id = p_shift_id
+    where id = v_job_id and received_by = auth.uid();
+  if not found then raise exception 'Could not link the repair intake to the active employee shift'; end if;
+  return v_job_id;
+end;
+$$;
+revoke all on function public.create_repair_job_for_shift(uuid,uuid,text,text,text,text,uuid,numeric,jsonb,text) from public;
+grant execute on function public.create_repair_job_for_shift(uuid,uuid,text,text,text,text,uuid,numeric,jsonb,text) to authenticated;
+
+-- Record the employee's status change and its shift ID together, without changing the legacy
+-- status RPC used by Production. Validation mirrors update_repair_status in migration 003.
+create or replace function public.update_repair_status_for_shift(
+  p_shift_id uuid,
+  p_job_id uuid,
+  p_status text,
+  p_diagnosis text default null,
+  p_note text default null
+) returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_old text;
+begin
+  if auth.uid() is null or not public.is_pgms_staff() then raise exception 'Not authorized'; end if;
+  if not exists (select 1 from public.profiles where id = auth.uid() and active = true and role = 'EMPLOYEE') then
+    raise exception 'Only an active employee can update a shift-linked repair';
+  end if;
+  perform 1 from public.staff_shifts
+    where id = p_shift_id and employee_id = auth.uid() and ended_at is null
+    for update;
+  if not found then raise exception 'Active employee shift not found'; end if;
+
+  if p_status not in ('RECEIVED','DIAGNOSIS','WAITING_PARTS','IN_PROGRESS','READY','COLLECTED','CANCELLED') then
+    raise exception 'Invalid repair status';
+  end if;
+  select status into v_old from public.repair_jobs where id = p_job_id for update;
+  if not found then raise exception 'Repair job not found'; end if;
+  if v_old in ('COLLECTED','CANCELLED') and p_status <> v_old then raise exception 'Closed repair jobs cannot be reopened'; end if;
+  if v_old = 'CANCELLED' or v_old = 'COLLECTED' then raise exception 'Repair job is already closed'; end if;
+  if p_status = 'CANCELLED' and exists(select 1 from public.repair_parts where repair_job_id = p_job_id) then
+    raise exception 'This job has issued spare parts. Process a stock return before cancelling it.';
+  end if;
+  if p_status = 'COLLECTED' and v_old <> 'READY' then raise exception 'Only a READY repair can be marked COLLECTED'; end if;
+
+  update public.repair_jobs set status = p_status,
+    diagnosis = coalesce(nullif(trim(p_diagnosis), ''), diagnosis),
+    completed_at = case when p_status = 'READY' then coalesce(completed_at, now()) else completed_at end,
+    collected_at = case when p_status = 'COLLECTED' then now() else collected_at end
+  where id = p_job_id;
+  insert into public.repair_status_history(repair_job_id, old_status, new_status, changed_by, note, shift_id)
+  values(p_job_id, v_old, p_status, auth.uid(), nullif(trim(p_note), ''), p_shift_id);
+  insert into public.audit_logs(actor_id, action, entity_type, entity_id, after_data)
+  values(auth.uid(), 'REPAIR_STATUS_CHANGED', 'repair_job', p_job_id, jsonb_build_object('from', v_old, 'to', p_status));
+end;
+$$;
+revoke all on function public.update_repair_status_for_shift(uuid,uuid,text,text,text) from public;
+grant execute on function public.update_repair_status_for_shift(uuid,uuid,text,text,text) to authenticated;

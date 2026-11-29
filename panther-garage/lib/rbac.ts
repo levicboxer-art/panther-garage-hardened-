@@ -25,6 +25,7 @@ export const BOSS_MODULES: ReadonlySet<string> = new Set([
   "Purchases",
   "Restocking",
   "Insights",
+  "Shift reports",
 ]);
 
 export function canAccess(role: Role, module: string): boolean {

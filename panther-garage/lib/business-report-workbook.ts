@@ -589,6 +589,35 @@ function addActivitySheet(workbook: ExcelJS.Workbook, report: Row, logoImageId: 
   return sheet;
 }
 
+function addEmployeeDaySheet(workbook: ExcelJS.Workbook, report: Row, logoImageId: number | null) {
+  const sheet = addCanvas(workbook, "Employee & Repairs", "B1:K50000", 0);
+  [14, 22, 13, 12, 15, 15, 15, 15, 18, 20].forEach((width, index) => { sheet.getColumn(index + 2).width = width; });
+  const period = addHeader(workbook, sheet, report, "Employee Daily Sales & Repair Intakes", logoImageId, false);
+  sheet.mergeCells("B4:K4");
+  sheet.getCell("B4").value = `Reporting period: ${period} · Sales collections are recorded payments; repair values are job values, not recorded payments.`;
+  sheet.getCell("B4").font = { name: "Arial", size: 8, bold: true, color: { argb: NAVY } };
+  sheet.getCell("B4").alignment = { vertical: "middle", wrapText: true };
+  sheet.mergeCells("B6:K6");
+  sheet.getCell("B6").value = "EMPLOYEE / DAY SALES SUMMARY";
+  sheet.getCell("B6").font = { name: "Arial", size: 10, bold: true, color: { argb: WHITE } };
+  sheet.getCell("B6").fill = { type: "pattern", pattern: "solid", fgColor: { argb: NAVY } };
+  const sales = (report.sales?.employee_day_summary || []).map((row: Row) => [row.date, row.employee, row.invoice_count, (row.invoices || []).join(", "), (row.parts || []).map((part: Row) => `${part.item} × ${part.quantity}`).join("; "), row.part_units, row.invoiced_total, row.collected_total, row.outstanding_total]);
+  let last = addTable(sheet, 7, 2, ["Date", "Employee", "Invoices", "Invoice references", "Parts / quantities", "Units", "Invoiced (RWF)", "Collected (RWF)", "Outstanding (RWF)"], sales, { moneyCols: [6, 7, 8] });
+  if (!sales.length) { sheet.mergeCells("B8:J8"); sheet.getCell("B8").value = "No sales recorded for the selected period."; last = 8; }
+  const intakeStart = last + 3;
+  sheet.mergeCells(intakeStart, 2, intakeStart, 11);
+  sheet.getCell(intakeStart, 2).value = "REPAIR INTAKES BY DATE AND RECEIVING EMPLOYEE";
+  sheet.getCell(intakeStart, 2).font = { name: "Arial", size: 10, bold: true, color: { argb: WHITE } };
+  sheet.getCell(intakeStart, 2).fill = { type: "pattern", pattern: "solid", fgColor: { argb: NAVY } };
+  const intakes = (report.repairs?.employee_day_intakes || []).flatMap((group: Row) => (group.jobs || []).map((job: Row) => [group.date, group.intake_employee, job.repair_reference, job.motorcycle_plate, job.reported_issue, job.assigned_mechanic, job.status, job.job_value_not_payment]));
+  const repairLast = addTable(sheet, intakeStart + 1, 2, ["Received date", "Received by", "Job reference", "Motorcycle plate", "Reported issue", "Assigned mechanic", "Status", "Job value (RWF)"], intakes, { moneyCols: [7] });
+  if (!intakes.length) { sheet.mergeCells(intakeStart + 2, 2, intakeStart + 2, 9); sheet.getCell(intakeStart + 2, 2).value = "No repair intakes recorded for the selected period."; }
+  sheet.views = [{ state: "frozen", xSplit: 2, ySplit: 7, showGridLines: false }];
+  sheet.autoFilter = { from: "B7", to: `J${Math.max(repairLast, intakeStart + 2)}` };
+  sheet.pageSetup.printArea = `B1:K${Math.max(repairLast, intakeStart + 2)}`;
+  return sheet;
+}
+
 export async function createReferenceBusinessWorkbook(report: Row) {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "Panther Legacy Garage";
@@ -628,5 +657,6 @@ export async function createReferenceBusinessWorkbook(report: Row) {
   addSummarySheet(workbook, report, { trend: trendId, inventory: healthId }, logoImageId);
   addPerformanceSheet(workbook, report, demandId, logoImageId);
   addActivitySheet(workbook, report, logoImageId);
+  addEmployeeDaySheet(workbook, report, logoImageId);
   return workbook.xlsx.writeBuffer();
 }

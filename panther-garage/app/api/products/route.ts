@@ -58,7 +58,7 @@ async function loadProducts(supabase: Supabase, isBoss: boolean) {
   if (error) throw new Error(error.message);
 
   const ids = (products || []).map((p: any) => p.id);
-  const [summary, batchesResult] = await Promise.all([
+  const [summary, batchesResult, openingResult] = await Promise.all([
     ids.length ? staffInventorySummary(supabase) : Promise.resolve([]),
     // FIFO batches carry supplier costs; RLS (migration 013) only lets the
     // BOSS read them, so the query itself must be skipped for staff sessions.
@@ -69,6 +69,16 @@ async function loadProducts(supabase: Supabase, isBoss: boolean) {
           .in("product_id", ids)
           .gt("quantity_remaining", 0)
           .order("received_at", { ascending: true })
+      : Promise.resolve({ data: [] as any[] }),
+    // Opening quantity is historical intake only. It is deliberately read from
+    // OPENING movements rather than current FIFO balances or later receipts.
+    isBoss && ids.length
+      ? supabase
+          .from("stock_movements")
+          .select("product_id,quantity_delta")
+          .in("product_id", ids)
+          .eq("movement_type", "OPENING")
+          .limit(10000)
       : Promise.resolve({ data: [] as any[] }),
   ]);
 
@@ -83,6 +93,12 @@ async function loadProducts(supabase: Supabase, isBoss: boolean) {
           .order("received_at", { ascending: true })
       : { data: [] as any[] };
     batches = (fallback as any).data || [];
+  }
+
+  const openingByProduct: Record<string, number> = {};
+  for (const movement of ((openingResult as any).data || [])) {
+    openingByProduct[movement.product_id] =
+      (openingByProduct[movement.product_id] || 0) + Number(movement.quantity_delta || 0);
   }
 
   const summaryById: Record<string, any> = {};
@@ -124,6 +140,7 @@ async function loadProducts(supabase: Supabase, isBoss: boolean) {
         reserved_stock: reserved,
         purchase_cost: purchaseCost,
         stock_value: stockValue,
+        opening_quantity: openingByProduct[product.id] || 0,
         supplier: latestBatch?.suppliers?.name || null,
         last_stock_update: latestBatch?.received_at || null,
         status: stockStatus(Boolean(product.active), physical, minimum, reserved),
@@ -157,6 +174,7 @@ export async function GET() {
         delete product.stock_value;
         delete product.supplier;
         delete product.last_stock_update;
+        delete product.opening_quantity;
       }
     }
     return NextResponse.json(result);

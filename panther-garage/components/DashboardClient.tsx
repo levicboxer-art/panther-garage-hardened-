@@ -8,7 +8,6 @@ import { canAccess } from "@/lib/rbac";
 import ThemeToggle, { type DashboardTheme } from "@/components/ThemeToggle";
 import SalesWorkspace from "@/components/SalesWorkspace";
 import RecentInvoicesWorkspace from "@/components/RecentInvoicesWorkspace";
-import WorkshopWorkspace from "@/components/WorkshopWorkspace";
 import PurchasingWorkspace from "@/components/PurchasingWorkspace";
 import ReportsWorkspace from "@/components/ReportsWorkspace";
 import RestockingWorkspace from "@/components/RestockingWorkspace";
@@ -21,14 +20,13 @@ import ImportWorkspace from "@/components/ImportWorkspace";
 import CatalogueReviewWorkspace from "@/components/CatalogueReviewWorkspace";
 import BIWorkspace from "@/components/BIWorkspace";
 import AssistantPanel from "@/components/AssistantPanel";
-import ShiftReportsWorkspace from "@/components/ShiftReportsWorkspace";
+import StaffShiftsWorkspace from "@/components/StaffShiftsWorkspace";
 import GlassyDashboard from "@/components/ui/glassy-dashboard";
 import {
   LayoutDashboard,
   Boxes,
   ShoppingCart,
   ReceiptText,
-  Wrench,
   Users,
   Truck,
   FileBarChart,
@@ -123,7 +121,6 @@ const nav = [
   ["Catalogue review", Tags],
   ["Sales", ShoppingCart],
   ["Recent invoices", ReceiptText],
-  ["Repairs", Wrench],
   ["Customers", Users],
   ["Bookings", Clock3],
   ["Online Orders", ShoppingCart],
@@ -159,6 +156,7 @@ export default function DashboardClient({ profile, initialProducts }: Props) {
   const [workspaceNotificationToast, setWorkspaceNotificationToast] = useState<WorkspaceNotificationToast | null>(null);
   const previousWorkspaceAlerts = useRef<WorkspaceAlertCounts | null>(null);
   const workspaceAlertRequestId = useRef(0);
+  const autoShiftStartedFor = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState("");
   const [error, setError] = useState("");
@@ -184,6 +182,21 @@ export default function DashboardClient({ profile, initialProducts }: Props) {
       // Ignore unavailable storage; the expanded sidebar still works.
     }
   }, []);
+
+  // Dashboard entry starts or resumes the employee's one active shift. The
+  // server operation is idempotent so reloads do not create duplicate sessions.
+  useEffect(() => {
+    if (profile.role !== "EMPLOYEE" || autoShiftStartedFor.current === profile.id) return;
+    autoShiftStartedFor.current = profile.id;
+    void fetch("/api/employee-shifts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "start" }),
+    }).then(async (response) => {
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) notify(result.error || "Could not start your employee shift.");
+    }).catch(() => notify("Could not start your employee shift. Check your connection and refresh."));
+  }, [profile.id, profile.role]);
 
   useEffect(() => {
     if (tab === "Employees" && profile.role === "BOSS") void loadEmployees();
@@ -276,7 +289,28 @@ export default function DashboardClient({ profile, initialProducts }: Props) {
   }
 
   async function signOut() {
-    await supabase.auth.signOut();
+    if (profile.role === "EMPLOYEE") {
+      try {
+        const response = await fetch("/api/employee-shifts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "end" }),
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          notify(result.error || "Could not end your shift. Please retry sign-out.");
+          return;
+        }
+      } catch {
+        notify("Could not end your shift. Check your connection and retry sign-out.");
+        return;
+      }
+    }
+    const { error: signOutError } = await supabase.auth.signOut();
+    if (signOutError) {
+      notify("Could not sign out. Please try again.");
+      return;
+    }
     router.replace("/login");
     router.refresh();
   }
@@ -652,10 +686,9 @@ export default function DashboardClient({ profile, initialProducts }: Props) {
           {tab === "Recent invoices" ? <RecentInvoicesWorkspace role={profile.role} /> : null}
           {tab === "Bookings" ? <BookingsWorkspace /> : null}
           {tab === "Online Orders" ? <OrdersWorkspace /> : null}
-          {tab === "Repairs" ? <WorkshopWorkspace products={products} /> : null}
           {tab === "Purchases" && profile.role === "BOSS" ? <PurchasingWorkspace products={products} role={profile.role} /> : null}
           {tab === "Reports" ? <ReportsWorkspace role={profile.role} /> : null}
-          {tab === "Shift reports" ? <ShiftReportsWorkspace profile={{ id: profile.id, full_name: profile.full_name, role: profile.role }} /> : null}
+          {tab === "Shift reports" ? <StaffShiftsWorkspace profile={{ id: profile.id, full_name: profile.full_name, role: profile.role }} /> : null}
           {tab === "Restocking" && profile.role === "BOSS" ? <RestockingWorkspace role={profile.role} /> : null}
           {tab === "Team chat" ? <ChatWorkspace profileId={profile.id} role={profile.role} /> : null}
 
@@ -674,7 +707,6 @@ export default function DashboardClient({ profile, initialProducts }: Props) {
               "Customers",
               "Bookings",
               "Online Orders",
-              "Repairs",
               "Purchases",
               "Restocking",
               "Insights",

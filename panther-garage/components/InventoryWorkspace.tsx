@@ -41,6 +41,7 @@ type InventoryRow = {
   reserved_stock?: number;
   purchase_cost?: number | null;
   stock_value?: number | null;
+  opening_quantity?: number | null;
   supplier?: string | null;
   last_stock_update?: string | null;
   status?: string;
@@ -586,6 +587,9 @@ export default function InventoryWorkspace({
                 <th>CATEGORY / COMPATIBILITY</th>
                 <th>ON HAND</th>
                 <th>AVAILABLE</th>
+                {canEdit ? <th>SUPPLIER REFERENCE</th> : null}
+                {canEdit ? <th>MODEL / POI</th> : null}
+                {canEdit ? <th>OPENING QTY</th> : null}
                 <th>RESERVED</th>
                 {canEdit ? <th>BUY / UNIT</th> : null}
                 <th>SUGGESTED SELL / UNIT</th>
@@ -633,6 +637,9 @@ export default function InventoryWorkspace({
                     <td>{row.stock}</td>
                     <td>{row.available_stock}</td>
                     <td className="muted">{row.reserved_stock ?? 0}</td>
+                    {canEdit ? <td className="text-xs muted">{row.supplier_reference || "—"}</td> : null}
+                    {canEdit ? <td className="text-xs muted">{row.poi || "—"}</td> : null}
+                    {canEdit ? <td className="text-xs">{row.opening_quantity ?? 0}</td> : null}
                     {canEdit ? (
                       <td className="whitespace-nowrap text-xs">
                         {row.purchase_cost == null ? "—" : money(row.purchase_cost)}
