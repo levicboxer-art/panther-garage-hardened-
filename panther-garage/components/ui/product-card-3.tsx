@@ -18,6 +18,9 @@ export interface DropItem {
   name: string;
   collection: string;
   imageSrc?: string;
+  sku?: string;
+  details?: string;
+  description?: string;
   price?: string;
   href?: string;
   addable?: boolean;
@@ -40,7 +43,8 @@ export const ProductDropCard = ({
   addLabel = "Add",
 }: ProductDropCardProps) => {
   const [currentIndex, setCurrentIndex] = React.useState(0);
-  const itemsToShow = 3; // Number of items visible at once
+  const [isPaused, setIsPaused] = React.useState(false);
+  const itemsToShow = Math.min(3, Math.max(1, items.length)); // Show up to three items without shrinking single-item views.
 
   const canGoPrev = currentIndex > 0;
   const canGoNext = currentIndex < items.length - itemsToShow;
@@ -56,6 +60,19 @@ export const ProductDropCard = ({
       setCurrentIndex((prevIndex) => prevIndex + 1);
     }
   };
+
+  React.useEffect(() => {
+    setCurrentIndex((index) => Math.min(index, Math.max(0, items.length - itemsToShow)));
+  }, [items.length, itemsToShow]);
+
+  React.useEffect(() => {
+    if (isPaused || items.length <= itemsToShow) return;
+    const maxIndex = items.length - itemsToShow;
+    const timer = window.setInterval(() => {
+      setCurrentIndex((index) => index >= maxIndex ? 0 : index + 1);
+    }, 2_000);
+    return () => window.clearInterval(timer);
+  }, [isPaused, items.length, itemsToShow]);
 
   return (
     <Card className="w-full overflow-hidden border-white/10 bg-gradient-to-br from-white/[.06] via-transparent to-transparent backdrop-blur-xl">
@@ -93,7 +110,18 @@ export const ProductDropCard = ({
           </div>
         </div>
       </CardHeader>
-      <CardContent className="overflow-hidden px-4 pb-4">
+      <CardContent
+        className="overflow-hidden px-4 pb-4"
+        onMouseEnter={() => setIsPaused(true)}
+        onMouseLeave={() => setIsPaused(false)}
+        onFocusCapture={() => setIsPaused(true)}
+        onBlurCapture={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setIsPaused(false);
+        }}
+        role="region"
+        aria-roledescription="carousel"
+        aria-label={`${title} product carousel`}
+      >
         {/* Carousel container with smooth transition */}
         <div
           className="flex gap-4 transition-transform duration-500 ease-in-out"
@@ -106,12 +134,14 @@ export const ProductDropCard = ({
                   <span className="h-1.5 w-1.5 rounded-full bg-lime" />
                   {item.time}
                 </span>
-                <div className="relative aspect-[5/2] w-full overflow-hidden rounded-xl bg-gradient-to-br from-white/[.07] to-transparent ring-1 ring-inset ring-white/[.06]">
+                <div className="relative aspect-[4/3] w-full overflow-hidden rounded-xl bg-gradient-to-br from-white/[.07] to-transparent ring-1 ring-inset ring-white/[.06]">
                   {item.imageSrc ? (
                     <img
                       src={item.imageSrc}
                       alt={item.name}
-                      className="h-full w-full object-contain p-2 transition-transform duration-500 group-hover:scale-[1.05]"
+                      loading="lazy"
+                      decoding="async"
+                      className="h-full w-full object-cover p-0 transition-transform duration-500 ease-out group-hover:scale-[1.05]"
                     />
                   ) : (
                     <div className="grid h-full w-full place-items-center">
@@ -129,6 +159,9 @@ export const ProductDropCard = ({
                   <p className="truncate text-xs text-muted-foreground">
                     {item.collection}
                   </p>
+                  {item.details ? <p className="truncate text-[11px] text-muted-foreground">{item.details}</p> : null}
+                  {item.sku ? <p className="truncate text-[10px] text-muted-foreground">SKU {item.sku}</p> : null}
+                  {item.description ? <p className="line-clamp-2 text-[11px] leading-4 text-muted-foreground">{item.description}</p> : null}
                 </div>
               </>
             );
@@ -168,7 +201,7 @@ export const ProductDropCard = ({
 
             return (
               <div
-                key={index}
+                key={item.href || `${item.sku || item.name}-${index}`}
                 className="flex-shrink-0 w-full"
                 style={{
                   flexBasis: `calc((100% / ${itemsToShow}) - (${

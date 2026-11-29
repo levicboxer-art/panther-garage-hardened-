@@ -532,8 +532,8 @@ export default function GlassyDashboard({
             Open business insights <ArrowRight size={13} />
           </button>
         ) : (
-          <button type="button" onClick={() => onNavigate("Shift reports")}>
-            Open shift reports <ArrowRight size={13} />
+          <button type="button" onClick={() => onNavigate("Sales")}>
+            Open sales <ArrowRight size={13} />
           </button>
         )}
       </div>

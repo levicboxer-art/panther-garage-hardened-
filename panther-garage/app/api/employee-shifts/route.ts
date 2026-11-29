@@ -32,6 +32,9 @@ async function getStaff() {
 export async function GET(request: Request) {
   const staff = await getStaff();
   if (staff.response) return staff.response;
+  if (staff.profile!.role !== "BOSS") {
+    return NextResponse.json({ error: "Shift reports are available to the BOSS only." }, { status: 403 });
+  }
 
   const url = new URL(request.url);
   const offset = Number(url.searchParams.get("offset") || 0);
@@ -55,8 +58,7 @@ export async function GET(request: Request) {
     .select("id,employee_id,employee_name,started_at,ended_at,ended_by")
     .order("started_at", { ascending: false }).order("id", { ascending: false })
     .range(offset, offset + SHIFT_PAGE_SIZE);
-  if (staff.profile!.role !== "BOSS") query = query.eq("employee_id", staff.user!.id);
-  else if (requestedEmployee && requestedEmployee !== "ALL") query = query.eq("employee_id", requestedEmployee);
+  if (requestedEmployee && requestedEmployee !== "ALL") query = query.eq("employee_id", requestedEmployee);
   const { data: pageRows, error: shiftsError } = await query;
   if (shiftsError) return dbErrorResponse(503, shiftsError);
   const hasMoreShifts = (pageRows || []).length > SHIFT_PAGE_SIZE;

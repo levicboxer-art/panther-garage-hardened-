@@ -71,6 +71,7 @@ type WorkspaceAlertCounts = {
   invoices: number;
   inventory: number;
   reports: number;
+  shift_reports: number;
   purchases: number;
   team_chat: number;
 };
@@ -81,6 +82,7 @@ const NOTIFICATION_CATEGORIES_BY_TAB: Record<string, string> = {
   "Recent invoices": "SALE",
   Inventory: "LOW_STOCK,OUT_OF_STOCK",
   Reports: "APPROVAL,EXPENSE",
+  "Shift reports": "SHIFT_REPORT",
   Purchases: "PURCHASE",
   "Team chat": "MESSAGE",
 };
@@ -88,6 +90,7 @@ const WORKSPACE_ALERT_DETAILS: Record<keyof WorkspaceAlertCounts, { tab: string;
   invoices: { tab: "Recent invoices", title: "New sale notification", unit: "sale notification" },
   inventory: { tab: "Inventory", title: "New stock alert", unit: "stock alert" },
   reports: { tab: "Reports", title: "New finance update", unit: "finance alert" },
+  shift_reports: { tab: "Shift reports", title: "Shift report submitted", unit: "shift report" },
   purchases: { tab: "Purchases", title: "New purchasing update", unit: "purchase alert" },
   team_chat: { tab: "Team chat", title: "New team message", unit: "message" },
 };
@@ -96,11 +99,12 @@ const NAV_ALERT_KEY: Record<string, keyof WorkspaceAlertCounts> = {
   "Recent invoices": "invoices",
   Inventory: "inventory",
   Reports: "reports",
+  "Shift reports": "shift_reports",
   Purchases: "purchases",
   "Team chat": "team_chat",
 };
 const EMPTY_WORKSPACE_ALERTS: WorkspaceAlertCounts = {
-  invoices: 0, inventory: 0, reports: 0, purchases: 0, team_chat: 0,
+  invoices: 0, inventory: 0, reports: 0, shift_reports: 0, purchases: 0, team_chat: 0,
 };
 
 function unreadForTab(tab: string, counts: WorkspaceAlertCounts) {
@@ -330,6 +334,7 @@ export default function DashboardClient({ profile, initialProducts }: Props) {
         invoices: Number(data.by_workspace?.invoices) || 0,
         inventory: Number(data.by_workspace?.inventory) || 0,
         reports: Number(data.by_workspace?.reports) || 0,
+        shift_reports: Number(data.by_workspace?.shift_reports) || 0,
         purchases: Number(data.by_workspace?.purchases) || 0,
         team_chat: Number(data.by_workspace?.team_chat) || 0,
       };
@@ -346,6 +351,12 @@ export default function DashboardClient({ profile, initialProducts }: Props) {
             tab: increased[0].tab,
           });
         }
+      } else if (next.shift_reports > 0) {
+        setWorkspaceNotificationToast({
+          title: "Shift report submitted",
+          message: `${next.shift_reports} unread shift report${next.shift_reports === 1 ? "" : "s"} awaiting review`,
+          tab: "Shift reports",
+        });
       }
       previousWorkspaceAlerts.current = next;
       setWorkspaceAlertCounts(next);
@@ -356,7 +367,7 @@ export default function DashboardClient({ profile, initialProducts }: Props) {
 
   useEffect(() => {
     void refreshWorkspaceAlerts();
-    const timer = window.setInterval(() => void refreshWorkspaceAlerts(), 15_000);
+    const timer = window.setInterval(() => void refreshWorkspaceAlerts(), 5_000);
     const refreshWhenVisible = () => {
       if (document.visibilityState === "visible") void refreshWorkspaceAlerts();
     };
@@ -376,6 +387,10 @@ export default function DashboardClient({ profile, initialProducts }: Props) {
   }, [workspaceNotificationToast]);
 
   async function navigateTo(name: string) {
+    if (!canAccess(profile.role, name)) {
+      notify("This workspace is available to the BOSS only.");
+      return;
+    }
     setTab(name);
     const category = NOTIFICATION_CATEGORIES_BY_TAB[name];
     if (!category) return;
@@ -688,7 +703,7 @@ export default function DashboardClient({ profile, initialProducts }: Props) {
           {tab === "Online Orders" ? <OrdersWorkspace /> : null}
           {tab === "Purchases" && profile.role === "BOSS" ? <PurchasingWorkspace products={products} role={profile.role} /> : null}
           {tab === "Reports" ? <ReportsWorkspace role={profile.role} /> : null}
-          {tab === "Shift reports" ? <StaffShiftsWorkspace profile={{ id: profile.id, full_name: profile.full_name, role: profile.role }} /> : null}
+          {tab === "Shift reports" && profile.role === "BOSS" ? <StaffShiftsWorkspace profile={{ id: profile.id, full_name: profile.full_name, role: profile.role }} /> : null}
           {tab === "Restocking" && profile.role === "BOSS" ? <RestockingWorkspace role={profile.role} /> : null}
           {tab === "Team chat" ? <ChatWorkspace profileId={profile.id} role={profile.role} /> : null}
 

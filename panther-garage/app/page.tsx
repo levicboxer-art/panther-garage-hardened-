@@ -194,15 +194,23 @@ export default function Home() {
 
   const cartProducts = products.filter((product) => (cart[product.id] || 0) > 0 && canOrder(product));
 
-  // Map the filtered spare parts into the carousel's drop-item shape:
-  // time -> availability, name -> part name, collection -> category.
-  // Only staff-uploaded photos are shown; unpriced parts read "Price on request".
+  // Keep the viewer in predictable A–Z order even when the detailed catalogue
+  // below is sorted by price, stock, or update time.
+  const viewerProducts = useMemo(
+    () => [...filtered].sort((a, b) => a.name.localeCompare(b.name)),
+    [filtered],
+  );
+
+  // Show the customer-facing product details that are approved for the public catalogue.
   const dropItems: DropItem[] = useMemo(
     () =>
-      filtered.map((product) => ({
+      viewerProducts.map((product) => ({
         time: availabilityLabel(product),
         name: product.name,
         collection: product.category || "UNCLASSIFIED",
+        sku: product.sku,
+        details: [product.brand, product.compatibility].filter(Boolean).join(" · "),
+        description: product.description || undefined,
         imageSrc: product.image_url || undefined,
         price: priceConfirmed(product)
           ? money(Number(product.selling_price))
@@ -210,7 +218,7 @@ export default function Home() {
         href: `/parts/${product.id}`,
         addable: canOrder(product),
       })),
-    [filtered],
+    [viewerProducts],
   );
   const count = cartProducts.reduce((sum, product) => sum + (cart[product.id] || 0), 0);
   const total = cartProducts.reduce(
@@ -501,7 +509,7 @@ export default function Home() {
                 filtered.length === 1 ? "" : "s"
               } · select one for details and pricing`}
               items={dropItems}
-              onAdd={(index) => add(filtered[index].id)}
+              onAdd={(index) => add(viewerProducts[index].id)}
               addLabel="Add"
             />
           ) : null}

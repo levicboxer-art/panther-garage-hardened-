@@ -8,11 +8,12 @@ const WORKSPACE_CATEGORIES = {
   invoices: ["SALE"],
   inventory: ["LOW_STOCK", "OUT_OF_STOCK"],
   reports: ["APPROVAL", "EXPENSE"],
+  shift_reports: ["SHIFT_REPORT"],
   purchases: ["PURCHASE"],
   team_chat: ["MESSAGE"],
 } as const;
 const ALLOWED_NOTIFICATION_CATEGORIES = new Set([
-  "SALE", "LOW_STOCK", "OUT_OF_STOCK", "APPROVAL", "EXPENSE", "PURCHASE", "MESSAGE",
+  "SALE", "LOW_STOCK", "OUT_OF_STOCK", "APPROVAL", "EXPENSE", "SHIFT_REPORT", "PURCHASE", "MESSAGE",
 ]);
 
 async function activeStaff() {
