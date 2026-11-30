@@ -399,6 +399,7 @@ function addSummarySheet(workbook: ExcelJS.Workbook, report: Row, images: { tren
     ["Gross Sales", valueOrUnavailable(fin.gross_sales), grossSales ? 1 : null, "", ""],
     ["Discounts", valueOrUnavailable(fin.discounts), grossSales ? Number(fin.discounts || 0) / grossSales : null, "", ""],
     ["Net Sales Revenue", valueOrUnavailable(fin.net_sales_revenue), grossSales ? Number(fin.net_sales_revenue || 0) / grossSales : null, revenueChange, ""],
+    ["Above-list premiums (before invoice discount; not profit)", valueOrUnavailable(fin.total_above_list_premiums), grossSales ? Number(fin.total_above_list_premiums || 0) / grossSales : null, `${Number(report.sales?.above_list_unknown_baseline_lines || 0)} historical lines excluded (unknown baseline)`, ""],
     ["Cost of Goods Sold", valueOrUnavailable(fin.cost_of_goods_sold), grossSales && fin.cost_of_goods_sold !== null ? Number(fin.cost_of_goods_sold) / grossSales : null, "", ""],
     ["Gross Profit", valueOrUnavailable(fin.gross_profit), grossSales && fin.gross_profit !== null ? Number(fin.gross_profit) / grossSales : null, "", fin.result_status || ""],
     ["Operating Expenses", valueOrUnavailable(fin.operating_expenses), grossSales ? Number(fin.operating_expenses || 0) / grossSales : null, k.expense_change_pct === null || k.expense_change_pct === undefined ? "" : `${k.expense_change_pct}% vs previous period`, ""],
@@ -618,6 +619,41 @@ function addEmployeeDaySheet(workbook: ExcelJS.Workbook, report: Row, logoImageI
   return sheet;
 }
 
+function addAboveListDetailSheet(workbook: ExcelJS.Workbook, report: Row, logoImageId: number | null) {
+  const sheet = addCanvas(workbook, "Above-list Detail", "B1:J50000", 0);
+  [22, 24, 18, 18, 12, 10, 18, 18, 20, 22].forEach((width, index) => { sheet.getColumn(index + 2).width = width; });
+  const period = addHeader(workbook, sheet, report, "Above-list Premium · Item Detail", logoImageId, false);
+  sheet.mergeCells("B4:J4");
+  sheet.getCell("B4").value = `Reporting period: ${period} · Premium is the amount above the checkout-time catalog price, before invoice-level discount; it is not profit. Only lines with a known baseline are included; ${Number(report.sales?.above_list_unknown_baseline_lines || 0)} historical line(s) with unknown baselines are excluded.`;
+  sheet.getCell("B4").font = { name: "Arial", size: 8, bold: true, color: { argb: NAVY } };
+  sheet.getCell("B4").alignment = { vertical: "middle", wrapText: true };
+  addSectionBar(sheet, 6, "Above-list item lines", 2, 11);
+  const items = (report.sales?.above_list_items || []).map((item: Row) => [
+    item.invoice || "—", dateTimeLabel(item.date), item.employee || "Staff member", item.item || "Unknown item",
+    item.sku || "—", Number(item.quantity) || 0, item.catalog_unit_price, item.unit_price,
+    Number(item.sold_amount) || 0, Number(item.above_list_premium) || 0,
+  ]);
+  const total = Number(report.sales?.above_list_premium_total ?? report.financial?.total_above_list_premiums ?? 0);
+  if (items.length) items.push(["TOTAL", "", "", "", "", "", null, null, null, total]);
+  const lastRow = addTable(sheet, 7, 2, [
+    "Invoice", "Date / time", "Employee", "Item", "SKU", "Qty", "Listed / unit (RWF)",
+    "Sold / unit (RWF)", "Sold amount (RWF)", "Above-list premium (RWF)",
+  ], items, {
+    moneyCols: [6, 7, 8, 9],
+    highlight: (row) => row[0] === "TOTAL" ? LIGHT_BLUE : null,
+  });
+  if (!items.length) {
+    sheet.mergeCells("B8:J8");
+    sheet.getCell("B8").value = "No above-list item sales with a known checkout-time catalog baseline were recorded for this period.";
+    sheet.getCell("B8").font = { name: "Arial", size: 8, color: { argb: MUTED } };
+    sheet.getCell("B8").alignment = { vertical: "middle", horizontal: "center", wrapText: true };
+  }
+  sheet.views = [{ state: "frozen", xSplit: 2, ySplit: 7, showGridLines: false }];
+  sheet.autoFilter = { from: "B7", to: `K${Math.max(lastRow, 7)}` };
+  sheet.pageSetup.printArea = `B1:K${Math.max(lastRow, 8)}`;
+  return sheet;
+}
+
 export async function createReferenceBusinessWorkbook(report: Row) {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "Panther Legacy Garage";
@@ -658,5 +694,6 @@ export async function createReferenceBusinessWorkbook(report: Row) {
   addPerformanceSheet(workbook, report, demandId, logoImageId);
   addActivitySheet(workbook, report, logoImageId);
   addEmployeeDaySheet(workbook, report, logoImageId);
+  addAboveListDetailSheet(workbook, report, logoImageId);
   return workbook.xlsx.writeBuffer();
 }

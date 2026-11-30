@@ -43,6 +43,8 @@ type BiData = {
     avg_ticket: number;
     gross_profit: number;
     gross_margin_pct: number | null;
+    above_list_premium: number;
+    above_list_unknown_baseline_lines: number;
     credit_balance: number;
     repeat_rate_pct: number;
     repairs_closed: number;
@@ -51,6 +53,9 @@ type BiData = {
     revenue_trend: { date: string; revenue: number; orders: number }[];
     payment_methods: { method: string; count: number; total: number }[];
     guest_sales: number;
+    above_list_premium: number;
+    above_list_items: { product_id: string | null; name: string; sku: string; invoice: string; quantity: number; listed_unit_price: number; sold_unit_price: number; sold_amount: number; above_list_premium: number }[];
+    above_list_unknown_baseline_lines: number;
   };
   products: {
     best_sellers: { product_id: string; name: string; sku: string; units: number; revenue: number; gross_profit: number; margin_pct: number | null }[];
@@ -247,6 +252,12 @@ export default function BIWorkspace() {
         icon: Wallet,
       },
       {
+        label: "Above-list premiums",
+        value: money(k.above_list_premium),
+        sub: `${data.sales.above_list_unknown_baseline_lines} historical line(s) without a listed-price snapshot excluded · not profit`,
+        icon: Wallet,
+      },
+      {
         label: "Transactions",
         value: String(k.sales_count),
         sub: `Avg ticket ${money(k.avg_ticket)} · ${k.repairs_closed} repairs closed`,
@@ -378,6 +389,17 @@ export default function BIWorkspace() {
             <div className="mt-2 text-[11px] muted">{k.sub}</div>
           </div>
         ))}
+      </div>
+
+      <div className="card p-5">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div><h3 className="font-bold">Above-list item sales</h3><p className="mt-1 text-xs muted">Premium compares the sold unit price with the checkout-time catalog price, before any invoice-level discount. It is not profit. The total includes only lines with a saved price baseline; {data.sales.above_list_unknown_baseline_lines} historical line(s) are excluded.</p></div>
+          <div className="text-right"><div className="tag">PERIOD PREMIUM</div><div className="stat mt-1 text-xl lime">{money(data.sales.above_list_premium)}</div></div>
+        </div>
+        <div className="table-wrap mt-4"><table><thead><tr><th>ITEM / SKU</th><th>INVOICE</th><th>QTY</th><th>LISTED / UNIT</th><th>SOLD / UNIT</th><th>SOLD AMOUNT</th><th>ABOVE-LIST PREMIUM</th></tr></thead><tbody>
+          {data.sales.above_list_items.map((row, index) => <tr key={`${row.invoice}-${row.product_id}-${index}`}><td><div className="font-semibold">{row.name}</div><div className="muted text-[10px]">{row.sku}</div></td><td>{row.invoice || "—"}</td><td>{row.quantity}</td><td>{money(row.listed_unit_price)}</td><td>{money(row.sold_unit_price)}</td><td>{money(row.sold_amount)}</td><td className="lime font-semibold">{money(row.above_list_premium)}</td></tr>)}
+          {!data.sales.above_list_items.length && <tr><td colSpan={7} className="muted">No above-list sales were recorded in this period. Historical rows without a listed-price snapshot are excluded.</td></tr>}
+        </tbody></table></div>
       </div>
 
       {/* Boss briefing */}

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Download, FileBarChart, FileSpreadsheet, FileText, RefreshCw, TrendingDown, TrendingUp } from "lucide-react";
 import { isCalendarMonthWindow } from "@/lib/report-window";
+import DailyReconciliationWorkspace from "@/components/DailyReconciliationWorkspace";
 
 type Role = "BOSS" | "EMPLOYEE";
 type Category = "complete" | "financial" | "sales" | "inventory" | "payments" | "repairs" | "expenses" | "customers";
@@ -24,6 +25,7 @@ function rangeFor(preset: string) {
 }
 
 export default function ReportsWorkspace({ role }: { role: Role }) {
+  const [workspace, setWorkspace] = useState<"reports" | "reconciliation">("reports");
   const initial = rangeFor("month");
   const [preset, setPreset] = useState("month");
   const [from, setFrom] = useState(initial.from);
@@ -65,8 +67,20 @@ export default function ReportsWorkspace({ role }: { role: Role }) {
 
   if (role !== "BOSS") return <div className="card border-amber-300/30 p-6"><div className="flex items-center gap-2 text-amber-200"><AlertTriangle size={18} /> <b>Business reports are restricted to the BOSS account.</b></div><p className="muted mt-2 text-sm">Employees can continue using the operational workspaces. Owner-level financial calculations and exports are not exposed to employee accounts.</p></div>;
 
+  if (workspace === "reconciliation") return <div className="space-y-4">
+    <div className="flex gap-2" role="tablist" aria-label="Boss reporting tools">
+      <button type="button" role="tab" aria-selected={false} className="btn btn-ghost text-xs" onClick={() => setWorkspace("reports")}>Business reports</button>
+      <button type="button" role="tab" aria-selected={true} className="btn btn-primary text-xs">Daily reconciliation</button>
+    </div>
+    <DailyReconciliationWorkspace role={role} />
+  </div>;
+
   const kpis = report?.executive_summary || {};
   return <div className="space-y-5">
+    <div className="flex gap-2" role="tablist" aria-label="Boss reporting tools">
+      <button type="button" role="tab" aria-selected={true} className="btn btn-primary text-xs">Business reports</button>
+      <button type="button" role="tab" aria-selected={false} className="btn btn-ghost text-xs" onClick={() => setWorkspace("reconciliation")}>Daily reconciliation</button>
+    </div>
     <div className="card p-5">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div><div className="tag flex items-center gap-2"><FileBarChart size={14} /> OWNER REPORTING</div><h2 className="mt-2 text-2xl font-bold">Business Reports</h2><p className="muted mt-1 max-w-2xl text-sm">Actual recorded PGMS transactions only. Profit is withheld when verified FIFO cost data is incomplete.</p></div>
@@ -86,9 +100,12 @@ export default function ReportsWorkspace({ role }: { role: Role }) {
 
     {report && <>
       <div className="card p-5"><div className="flex flex-wrap justify-between gap-2"><div><div className="tag">EXECUTIVE SUMMARY</div><h3 className="mt-1 text-xl font-bold">{report.meta.business_name}</h3></div><div className="text-right text-xs muted">{periodLabel}<br />Generated {new Date(report.meta.generated_at).toLocaleString()}</div></div>
-        <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{[["Sales revenue", kpis.total_sales_revenue, TrendingUp], ["Successful payments", kpis.total_successful_payments_collected, FileText], ["Customer balances", kpis.outstanding_customer_balances, AlertTriangle], ["Cost of goods sold", kpis.total_cost_of_goods_sold, FileSpreadsheet], ["Gross profit", kpis.gross_profit, TrendingUp], ["Operating expenses", kpis.total_operating_expenses, FileText], ["Net operating result", kpis.net_operating_result, TrendingUp], ["Stock purchase value", kpis.total_stock_purchase_value, FileSpreadsheet], ["Potential stock sales", kpis.estimated_potential_sales_value, TrendingUp], ["Completed repairs", kpis.total_completed_repairs, FileText], ["Pending repairs", kpis.total_pending_repairs, AlertTriangle], ["Products in stock", kpis.total_products_in_stock, FileSpreadsheet]].map(([label, value, Icon]: any) => <div className="rounded-xl border border-white/[.08] bg-white/[.02] p-4" key={label}><div className="flex items-center justify-between text-xs muted"><span>{label}</span><Icon size={15} className="lime" /></div><div className="stat mt-2 text-xl">{typeof value === "number" && !String(label).includes("repairs") && !String(label).includes("Products") ? money(value) : value ?? "Not available"}</div><div className="mt-1 text-[10px] muted">{value === null ? "Not available – incomplete cost data" : report.meta.from + " to " + report.meta.to}</div></div>)}</div>
+        <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{[["Sales revenue", kpis.total_sales_revenue, TrendingUp], ["Successful payments", kpis.total_successful_payments_collected, FileText], ["Customer balances", kpis.outstanding_customer_balances, AlertTriangle], ["Above-list premiums (not profit)", kpis.total_above_list_premiums, TrendingUp], ["Cost of goods sold", kpis.total_cost_of_goods_sold, FileSpreadsheet], ["Gross profit", kpis.gross_profit, TrendingUp], ["Operating expenses", kpis.total_operating_expenses, FileText], ["Net operating result", kpis.net_operating_result, TrendingUp], ["Stock purchase value", kpis.total_stock_purchase_value, FileSpreadsheet], ["Potential stock sales", kpis.estimated_potential_sales_value, TrendingUp], ["Completed repairs", kpis.total_completed_repairs, FileText], ["Pending repairs", kpis.total_pending_repairs, AlertTriangle], ["Products in stock", kpis.total_products_in_stock, FileSpreadsheet]].map(([label, value, Icon]: any) => <div className="rounded-xl border border-white/[.08] bg-white/[.02] p-4" key={label}><div className="flex items-center justify-between text-xs muted"><span>{label}</span><Icon size={15} className="lime" /></div><div className="stat mt-2 text-xl">{typeof value === "number" && !String(label).includes("repairs") && !String(label).includes("Products") ? money(value) : value ?? "Not available"}</div><div className="mt-1 text-[10px] muted">{value === null ? "Not available – incomplete cost data" : report.meta.from + " to " + report.meta.to}</div></div>)}</div>
+        <div className="mt-4 rounded-xl border border-white/[.08] p-3 text-xs muted">Above-list premium is a gross price premium, not profit. It includes only lines with a known checkout-time catalog price; {kpis.above_list_unknown_baseline_lines || 0} historical line(s) without a price snapshot are excluded.</div>
         <div className="mt-4 grid gap-3 sm:grid-cols-2"><div className="rounded-xl border border-white/[.08] p-4 text-sm">Revenue change: <b className={kpis.revenue_change_pct !== null && kpis.revenue_change_pct < 0 ? "text-red-300" : "lime"}>{kpis.revenue_change_pct === null ? "No comparable previous period" : `${kpis.revenue_change_pct >= 0 ? "+" : ""}${kpis.revenue_change_pct}%`}</b></div><div className="rounded-xl border border-white/[.08] p-4 text-sm">Expense change: <b className={kpis.expense_change_pct !== null && kpis.expense_change_pct > 0 ? "text-amber-200" : "lime"}>{kpis.expense_change_pct === null ? "No comparable previous period" : `${kpis.expense_change_pct >= 0 ? "+" : ""}${kpis.expense_change_pct}%`}</b></div></div>
       </div>
+
+      <div className="card p-5"><div><h3 className="font-bold">Above-list item sales</h3><p className="muted mt-1 text-xs">Sold amounts and premium over the checkout-time catalog price before invoice-level discount. These premiums are not profit; cost-based gross profit remains separate. {report.sales.above_list_unknown_baseline_lines || 0} historical line(s) with unknown baselines are excluded from the total.</p></div><div className="table-wrap mt-4"><table><thead><tr><th>ITEM</th><th>INVOICE</th><th>QTY</th><th>LISTED / UNIT</th><th>SOLD / UNIT</th><th>SOLD AMOUNT</th><th>EXTRA ABOVE LIST</th></tr></thead><tbody>{(report.sales.above_list_items || []).map((item: any, index: number) => <tr key={`${item.invoice}-${item.sku}-${index}`}><td><div className="font-semibold">{item.item}</div><div className="muted text-[10px]">{item.sku}</div></td><td>{item.invoice}</td><td>{item.quantity}</td><td>{item.catalog_unit_price == null ? "Unknown" : money(item.catalog_unit_price)}</td><td>{money(item.unit_price)}</td><td>{money(item.sold_amount)}</td><td className="lime font-semibold">{money(item.above_list_premium)}</td></tr>)}{!(report.sales.above_list_items || []).length && <tr><td colSpan={7} className="muted">No above-list premiums with known checkout-time catalog baselines were recorded in this period.</td></tr>}</tbody></table></div></div>
 
       <div className="grid gap-4 xl:grid-cols-2"><div className="card p-5"><h3 className="font-bold">Financial performance</h3><div className="mt-4 space-y-2 text-sm">{Object.entries(report.financial).filter(([key]) => key !== "note").map(([key, value]) => <div className="flex justify-between gap-4 border-b border-line py-2" key={key}><span className="muted capitalize">{key.replaceAll("_", " ")}</span><b>{typeof value === "number" ? money(value) : value === null ? "Not available – incomplete cost data" : String(value)}</b></div>)}</div><p className="muted mt-4 text-xs">{report.financial.note}</p></div><div className="card p-5"><h3 className="font-bold">Management insights</h3><div className="mt-4 space-y-3">{report.insights.length ? report.insights.map((item: any, index: number) => <div className={`rounded-xl border p-3 ${item.severity === "RED" ? "border-red-300/30 bg-red-300/5" : "border-amber-300/25 bg-amber-300/5"}`} key={index}><div className="flex gap-2 text-sm font-semibold"><span className="badge">{item.severity}</span>{item.issue}</div><p className="muted mt-2 text-xs">Metric: {item.metric}. Recommended action: {item.recommended_action}</p></div>) : <p className="muted text-sm">No alerts were generated for this period.</p>}</div></div></div>
 

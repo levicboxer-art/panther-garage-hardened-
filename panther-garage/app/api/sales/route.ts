@@ -18,8 +18,8 @@ export async function GET() {
   if (s.response) return s.response;
   const isBoss = s.role === "BOSS";
   const itemFields = isBoss
-    ? "product_id,product_name,sku,quantity,unit_price,unit_cost,line_total,item_type,cost_known"
-    : "product_id,product_name,sku,quantity,unit_price,line_total,item_type";
+    ? "product_id,product_name,sku,quantity,unit_price,catalog_unit_price,unit_cost,line_total,item_type,cost_known"
+    : "product_id,product_name,sku,quantity,unit_price,catalog_unit_price,line_total,item_type";
   const sellerField = isBoss ? ",seller:profiles!sales_sold_by_fkey(full_name)" : "";
   const [salesResult, stockResult] = await Promise.all([
     s.supabase.from("sales").select(`id,invoice_number,status,payment_method,subtotal,discount,total,amount_paid,balance_due,created_at,service_performed,service_fee,mechanic_name,motorcycle_plate,service_description${sellerField},customers(full_name,phone),sale_items(${itemFields})`).eq("status", "COMPLETED").order("created_at", { ascending: false }).limit(100),
@@ -48,6 +48,10 @@ export async function GET() {
           item_type: item.item_type === "USED" || item.item_type === "USED_NONSTOCK" ? "USED_NONSTOCK" : "STOCK",
           quantity,
           unit_price: Number(item.unit_price) || 0,
+          catalog_unit_price: item.catalog_unit_price == null ? null : Number(item.catalog_unit_price),
+          above_list_premium: item.catalog_unit_price == null
+            ? null
+            : Math.round(Math.max(0, (Number(item.unit_price) - Number(item.catalog_unit_price)) * quantity) * 100) / 100,
           line_total: lineTotal,
           current_stock: item.product_id ? stockByProduct.get(item.product_id) ?? null : null,
           effective_unit_price: quantity > 0 ? (lineTotal - allocatedDiscount) / quantity : 0,

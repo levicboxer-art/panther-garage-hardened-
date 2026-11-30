@@ -58,7 +58,7 @@ export async function computeBusinessIntelligence(supabase: SupabaseClient, days
         .select("id,total,created_at")
         .eq("status", "COMPLETED").gte("created_at", prevSince).lt("created_at", since).limit(5000),
       supabase.from("sale_items")
-        .select("product_id,product_name,sku,quantity,unit_price,unit_cost,line_total,sale_id,sales!inner(created_at,status)")
+        .select("product_id,product_name,sku,quantity,unit_price,catalog_unit_price,unit_cost,line_total,sale_id,sales!inner(created_at,status,invoice_number)")
         .eq("sales.status", "COMPLETED").gte("sales.created_at", since).limit(8000),
       supabase.from("repair_jobs")
         .select("id,job_number,customer_id,status,labour_fee,parts_total,total_cost,received_at,completed_at,collected_at")
@@ -87,6 +87,18 @@ export async function computeBusinessIntelligence(supabase: SupabaseClient, days
   const completed = sales.filter((s) => s.status === "COMPLETED");
   const prevCompleted = (prevSalesRes.data || []) as any[];
   const items = (itemsRes.data || []) as any[];
+  const aboveListUnknownBaselineLines = items.filter((item) => item.catalog_unit_price == null).length;
+  const aboveListItems = items.flatMap((item) => {
+    if (item.catalog_unit_price === null || item.catalog_unit_price === undefined) return [];
+    const listed = num(item.catalog_unit_price);
+    const sold = num(item.unit_price);
+    const units = num(item.quantity);
+    const premium = Math.max(0, sold - listed) * units;
+    if (premium <= 0) return [];
+    const relation = Array.isArray(item.sales) ? item.sales[0] : item.sales;
+    return [{ product_id: item.product_id, name: item.product_name, sku: item.sku, invoice: relation?.invoice_number || "", quantity: units, listed_unit_price: listed, sold_unit_price: sold, sold_amount: sold * units, above_list_premium: round2(premium) }];
+  }).sort((a, b) => b.above_list_premium - a.above_list_premium);
+  const aboveListPremiumTotal = round2(aboveListItems.reduce((sum, item) => sum + item.above_list_premium, 0));
   const jobs = (jobsRes.data || []) as any[];
   const repairParts = (partsRes.data || []) as any[];
   const customers = (customersRes.data || []) as any[];
@@ -381,11 +393,13 @@ export async function computeBusinessIntelligence(supabase: SupabaseClient, days
         avg_ticket: round2(avgTicket),
         gross_profit: round2(soldItemsRevenue - soldItemsCost),
         gross_margin_pct: profitability.parts_margin_pct,
+        above_list_premium: aboveListPremiumTotal,
+        above_list_unknown_baseline_lines: aboveListUnknownBaselineLines,
         credit_balance: creditBalance,
         repeat_rate_pct: round1(repeatRate),
         repairs_closed: closedJobs.length,
       },
-      sales: { revenue_trend: revenueTrend, payment_methods: paymentMethods, guest_sales: guestSales },
+      sales: { revenue_trend: revenueTrend, payment_methods: paymentMethods, guest_sales: guestSales, above_list_premium: aboveListPremiumTotal, above_list_items: aboveListItems, above_list_unknown_baseline_lines: aboveListUnknownBaselineLines },
       products: { best_sellers: bestSellers, slow_movers: slowMovers },
       profitability,
       customers: {

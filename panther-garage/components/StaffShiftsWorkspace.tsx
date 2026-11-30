@@ -48,6 +48,8 @@ type ShiftSession = {
   employee_name: string;
   started_at: string;
   ended_at: string | null;
+  closure_kind?: "EMPLOYEE_SIGN_OUT" | "SUPERVISOR_RECOVERY";
+  recovery_audit?: { supervisor_name: string; reason: string; recorded_at: string; action: string } | null;
   sales: ShiftSale[];
   repair_intakes: ShiftRepair[];
   repair_activity: ShiftRepairActivity[];
@@ -88,6 +90,9 @@ export default function StaffShiftsWorkspace({ profile }: { profile: Profile }) 
   const [selectedShiftId, setSelectedShiftId] = useState("");
   const [hasMoreShifts, setHasMoreShifts] = useState(false);
   const [employeeOptions, setEmployeeOptions] = useState<{ id: string; full_name: string }[]>([]);
+  const [recoveryReason, setRecoveryReason] = useState("");
+  const [recovering, setRecovering] = useState(false);
+  const [recoveryNotice, setRecoveryNotice] = useState("");
   const shiftRowsRef = useRef<ShiftSession[]>([]);
   const nextOffsetRef = useRef(0);
   const requestIdRef = useRef(0);
@@ -156,6 +161,24 @@ export default function StaffShiftsWorkspace({ profile }: { profile: Profile }) 
     [shifts, selectedShiftId],
   );
 
+  async function recoverStaleShift() {
+    if (!selectedShift || selectedShift.ended_at || Date.now() - new Date(selectedShift.started_at).getTime() < 12 * 60 * 60 * 1000) return;
+    setRecovering(true); setError(""); setRecoveryNotice("");
+    try {
+      const response = await fetch("/api/employee-shifts", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "recover_stale", shift_id: selectedShift.id, reason: recoveryReason.trim() }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not recover the stale shift.");
+      setRecoveryReason("");
+      setRecoveryNotice("Shift closed at the supervisor recovery time. The employee's actual departure time remains unverified.");
+      await loadShifts();
+    } catch (recoveryError) {
+      setError(recoveryError instanceof Error ? recoveryError.message : "Could not recover the stale shift.");
+    } finally { setRecovering(false); }
+  }
+
   if (!isBoss) {
     return <section className="card p-5" role="alert">Shift reports are available to the BOSS only.</section>;
   }
@@ -199,7 +222,7 @@ export default function StaffShiftsWorkspace({ profile }: { profile: Profile }) 
           <div className="table-wrap">
             <table>
               <thead><tr>
-                <th>EMPLOYEE</th><th>LOGIN TIME</th><th>SIGN-OUT TIME</th><th>DURATION</th><th>REPORT STATUS</th>
+                <th>EMPLOYEE</th><th>LOGIN TIME</th><th>CLOSURE TIME</th><th>DURATION</th><th>CLOSURE TYPE / STATUS</th>
                 <th>INVOICES</th><th>PART UNITS</th><th>TOTAL INVOICED</th><th>COLLECTED</th><th>OUTSTANDING</th>
                 <th>REPAIR INTAKES</th><th>REPAIR STATUS UPDATES</th><th>JOB VALUE (NOT PAYMENT)</th>
               </tr></thead>
@@ -220,7 +243,7 @@ export default function StaffShiftsWorkspace({ profile }: { profile: Profile }) 
                 <td className="whitespace-nowrap">{fmtDateTime(shift.started_at)}</td>
                 <td className="whitespace-nowrap">{fmtDateTime(shift.ended_at)}</td>
                 <td>{elapsed(shift.started_at, shift.ended_at)}</td>
-                <td><span className={`badge ${shift.ended_at ? "" : "badge-red"}`}>{shift.ended_at ? "SUBMITTED" : "ACTIVE"}</span></td>
+                <td><span className={`badge ${shift.ended_at ? "" : "badge-red"}`}>{shift.ended_at ? shift.closure_kind === "SUPERVISOR_RECOVERY" ? "SUPERVISOR RECOVERY" : "EMPLOYEE SIGN-OUT" : Date.now() - new Date(shift.started_at).getTime() >= 12 * 60 * 60 * 1000 ? "STALE · REVIEW" : "ACTIVE"}</span></td>
                 <td>{shift.totals.invoice_count}</td><td>{shift.totals.part_units}</td>
                 <td>{money(shift.totals.invoiced_total)}</td><td className="lime">{money(shift.totals.collected_total)}</td>
                 <td>{money(shift.totals.outstanding_total)}</td><td>{shift.totals.repair_intake_count}</td>
@@ -240,8 +263,22 @@ export default function StaffShiftsWorkspace({ profile }: { profile: Profile }) 
                 <h4 className="font-bold">Shift report · {selectedShift.employee_name}</h4>
                 <p className="muted mt-1 text-xs">Login {fmtDateTime(selectedShift.started_at)} · Sign-out {fmtDateTime(selectedShift.ended_at)} · Duration {elapsed(selectedShift.started_at, selectedShift.ended_at)}</p>
               </div>
-              <span className="badge">{selectedShift.ended_at ? "SUBMITTED" : "ACTIVE"}</span>
+              <span className={`badge ${selectedShift.ended_at ? "" : "badge-red"}`}>{selectedShift.ended_at ? selectedShift.closure_kind === "SUPERVISOR_RECOVERY" ? "SUPERVISOR RECOVERY" : "EMPLOYEE SIGN-OUT" : "ACTIVE"}</span>
             </div>
+
+            {selectedShift.recovery_audit && <div className="rounded-lg border border-amber-300/30 bg-amber-300/5 p-3 text-xs">
+              <b className="text-amber-200">Supervisor recovery audit</b>
+              <p className="mt-1">Closed by {selectedShift.recovery_audit.supervisor_name} at {fmtDateTime(selectedShift.recovery_audit.recorded_at)}. This is the recovery time, not a verified employee departure time.</p>
+              <p className="mt-1"><span className="muted">Reason:</span> {selectedShift.recovery_audit.reason}</p>
+            </div>}
+
+            {!selectedShift.ended_at && Date.now() - new Date(selectedShift.started_at).getTime() >= 12 * 60 * 60 * 1000 && <div className="rounded-lg border border-amber-300/30 bg-amber-300/5 p-4">
+              <h5 className="text-sm font-semibold text-amber-100">Review stale open shift</h5>
+              <p className="mt-1 text-xs muted">Open for 12 hours or more. Recovery records the current time as the supervisor closure time, preserves the original start time, and does not claim when the employee actually left. The employee receives no fabricated sign-out time.</p>
+              <label className="mt-3 block text-xs muted">Required reason (10–1000 characters)<textarea className="field mt-1 min-h-20" minLength={10} maxLength={1000} value={recoveryReason} onChange={(event) => setRecoveryReason(event.target.value)} placeholder="e.g. Confirmed connectivity outage; employee's departure time could not be verified." /></label>
+              <button type="button" disabled={recovering || recoveryReason.trim().length < 10} onClick={() => void recoverStaleShift()} className="btn btn-ghost mt-3 border-amber-300/30 text-xs">{recovering ? <Loader2 size={14} className="animate-spin" /> : null} Record audited supervisor recovery</button>
+            </div>}
+            {recoveryNotice && <p className="text-xs lime" role="status">{recoveryNotice}</p>}
 
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
               <div className="rounded-lg border border-white/[.08] p-3"><span className="tag">Completed invoices</span><p className="mt-1 text-lg font-bold">{selectedShift.totals.invoice_count}</p></div>

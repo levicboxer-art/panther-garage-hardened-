@@ -14,6 +14,7 @@ type CartLine = {
   sku: string;
   quantity: number;
   unit_price: number;
+  catalog_unit_price?: number;
   unit_cost?: number | null;
 };
 const money = (n: number) => new Intl.NumberFormat("en-RW", { style: "currency", currency: "RWF", maximumFractionDigits: 0 }).format(n);
@@ -104,7 +105,9 @@ export default function SalesWorkspace({
   const subtotal = stockLinesTotal + fee;
   const total = Math.max(0, subtotal - Number(discount || 0));
   const received = Number(paid || 0);
-  const additionalGain = cart.length === 1 && cart[0].item_type === "STOCK" && received > total ? received - total : 0;
+  const aboveListPremium = cart.reduce((sum, item) => item.item_type === "STOCK"
+    ? sum + Math.max(0, item.unit_price - Number(item.catalog_unit_price || item.unit_price)) * item.quantity
+    : sum, 0);
   const visibleCustomers = customers.filter((customer) => (customer.full_name + " " + (customer.phone || "")).toLowerCase().includes(search.toLowerCase()));
   const normalizedProductSearch = productSearch.trim().toLowerCase();
   const visibleProducts = products.filter((product) => product.active && product.stock > 0)
@@ -125,7 +128,7 @@ export default function SalesWorkspace({
     if (already + amount > product.stock) { setError(`Only ${product.stock} units of ${product.name} are currently in stock.`); return; }
     setCart((old) => old.some((item) => item.item_type === "STOCK" && item.product_id === productId)
       ? old.map((item) => item.item_type === "STOCK" && item.product_id === productId ? { ...item, quantity: item.quantity + amount } : item)
-      : [...old, { id: crypto.randomUUID(), item_type: "STOCK", product_id: product.id, description: product.name, sku: product.sku, quantity: amount, unit_price: Number(product.selling_price) }]);
+      : [...old, { id: crypto.randomUUID(), item_type: "STOCK", product_id: product.id, description: product.name, sku: product.sku, quantity: amount, unit_price: Number(product.selling_price), catalog_unit_price: Number(product.selling_price) }]);
     setError(""); setQty("1"); setProductId(""); setProductSearch("");
   }
 
@@ -142,9 +145,8 @@ export default function SalesWorkspace({
 
   async function checkout(event: React.FormEvent) {
     event.preventDefault(); setSaving(true); setError("");
-    const override = additionalGain > 0 ? (received + Number(discount || 0) - fee) / cart[0].quantity : undefined;
     const saleItems = cart.map((item) => item.item_type === "STOCK"
-      ? { item_type: item.item_type, product_id: item.product_id, quantity: item.quantity, ...(item.id === cart[0]?.id && override !== undefined ? { unit_price: override } : { unit_price: item.unit_price }) }
+      ? { item_type: item.item_type, product_id: item.product_id, quantity: item.quantity, unit_price: item.unit_price }
       : { item_type: item.item_type, description: item.description, quantity: item.quantity, unit_price: item.unit_price, unit_cost: item.unit_cost ?? null });
     const response = await fetch("/api/sales", {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -215,7 +217,11 @@ export default function SalesWorkspace({
             </div>
             <button type="button" onClick={addUsedPart} className="btn btn-ghost mt-3 text-xs"><Plus size={14}/> Add used part to invoice</button>
           </div>
-          <div className="table-wrap"><table><thead><tr><th>ITEM</th><th>TYPE / SKU</th><th>QTY</th><th>PRICE</th><th>TOTAL</th><th></th></tr></thead><tbody>{cart.map((item) => <tr key={item.id}><td>{item.description}</td><td>{item.item_type === "STOCK" ? item.sku : "Used · non-stock"}</td><td>{item.quantity}</td><td>{money(item.unit_price)}</td><td>{money(item.unit_price * item.quantity)}</td><td><button type="button" className="text-red-300" onClick={() => setCart((old) => old.filter((line) => line.id !== item.id))}>Remove</button></td></tr>)}</tbody></table>{!cart.length && <p className="muted p-4 text-xs">Add an inventory item or a used part to start an invoice.</p>}</div>
+          <div className="table-wrap"><table><thead><tr><th>ITEM</th><th>TYPE / SKU</th><th>QTY</th><th>LISTED PRICE</th><th>SALE PRICE / UNIT</th><th>ABOVE-LIST PREMIUM</th><th>LINE TOTAL</th><th></th></tr></thead><tbody>{cart.map((item) => {
+            const listPrice = Number(item.catalog_unit_price || item.unit_price);
+            const linePremium = item.item_type === "STOCK" ? Math.max(0, item.unit_price - listPrice) * item.quantity : 0;
+            return <tr key={item.id}><td>{item.description}</td><td>{item.item_type === "STOCK" ? item.sku : "Used · non-stock"}</td><td>{item.quantity}</td><td>{item.item_type === "STOCK" ? money(listPrice) : "—"}</td><td>{item.item_type === "STOCK" ? <input aria-label={`Sale price per unit for ${item.description}`} className="field !w-32" type="number" min={listPrice} max="100000000" step="1" value={item.unit_price} onChange={(event) => setCart((old) => old.map((line) => line.id === item.id ? { ...line, unit_price: Number(event.target.value) } : line))} /> : money(item.unit_price)}</td><td className={linePremium > 0 ? "lime" : "muted"}>{linePremium > 0 ? money(linePremium) : "—"}</td><td>{money(item.unit_price * item.quantity)}</td><td><button type="button" className="text-red-300" onClick={() => setCart((old) => old.filter((line) => line.id !== item.id))}>Remove</button></td></tr>;
+          })}</tbody></table>{!cart.length && <p className="muted p-4 text-xs">Add an inventory item or a used part to start an invoice.</p>}</div>
           <div className="flex justify-between text-sm"><span className="muted">Parts subtotal</span><b>{money(stockLinesTotal)}</b></div>
           <label className="block text-xs muted">Discount (RWF)<input className="field mt-1" type="number" min="0" step="1" max={subtotal} value={discount} onChange={(event) => setDiscount(event.target.value)}/></label>
           <label className="flex items-start gap-3 rounded-xl border border-line p-4 text-sm"><input type="checkbox" checked={servicePerformed} onChange={(event) => setServicePerformed(event.target.checked)}/><span><b>Repair / maintenance service included</b><span className="muted mt-1 block text-xs">Leave unchecked or enter a zero fee when no service was performed.</span></span></label>
@@ -231,7 +237,7 @@ export default function SalesWorkspace({
           <h3 className="font-bold">Payment & completion</h3>
           <label className="block text-xs muted">Payment method<select className="field mt-1" value={payment} onChange={(event) => setPayment(event.target.value)}><option value="CASH">Cash</option><option value="MOBILE_MONEY">Mobile Money</option><option value="BANK_TRANSFER">Bank transfer</option><option value="CARD">Card</option><option value="CREDIT">Credit / partial payment</option></select></label>
           <label className="block text-xs muted">Amount received (RWF)<input className="field mt-1" type="number" min="0" step="1" required value={paid} onChange={(event) => setPaid(event.target.value)} placeholder={payment === "CREDIT" ? "Enter amount received" : "Enter full amount"}/></label>
-          {additionalGain > 0 && <div className="rounded-lg border border-lime/40 bg-lime/10 p-3 text-sm"><div className="flex justify-between"><span className="muted">Additional gain</span><b className="lime">{money(additionalGain)}</b></div><p className="muted mt-1 text-[11px]">The one-stock-item sale price will be adjusted to the amount received; the service fee remains unchanged.</p></div>}
+          {aboveListPremium > 0 && <div className="rounded-lg border border-lime/40 bg-lime/10 p-3 text-sm"><div className="flex justify-between"><span className="muted">Above-list premium · before invoice discount</span><b className="lime">{money(aboveListPremium)}</b></div><p className="muted mt-1 text-[11px]">This is the amount sold above catalog prices, not gross profit. Enter each agreed sale price on its item line.</p></div>}
           <p className="muted text-xs">Non-credit payment must equal the invoice total. Credit supports a remaining balance. Inventory items are deducted with FIFO costing in the same database transaction; used items never change stock.</p>
           <button disabled={saving || !cart.length || total < 0 || (servicePerformed && (!mechanicName.trim() || !registrationNumber.trim()))} className="btn btn-primary w-full">{saving ? "Processing…" : "Complete sale & issue invoice"}</button>
           <div className="muted text-[11px]">The invoice records the logged-in employee, sale date, line items and any included service details.</div>

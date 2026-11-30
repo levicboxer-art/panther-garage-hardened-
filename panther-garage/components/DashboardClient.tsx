@@ -158,6 +158,7 @@ export default function DashboardClient({ profile, initialProducts }: Props) {
   const [employeePassword, setEmployeePassword] = useState("");
   const [workspaceAlertCounts, setWorkspaceAlertCounts] = useState<WorkspaceAlertCounts>(EMPTY_WORKSPACE_ALERTS);
   const [workspaceNotificationToast, setWorkspaceNotificationToast] = useState<WorkspaceNotificationToast | null>(null);
+  const [shiftSignoutFailed, setShiftSignoutFailed] = useState(false);
   const previousWorkspaceAlerts = useRef<WorkspaceAlertCounts | null>(null);
   const workspaceAlertRequestId = useRef(0);
   const autoShiftStartedFor = useRef<string | null>(null);
@@ -302,11 +303,13 @@ export default function DashboardClient({ profile, initialProducts }: Props) {
         });
         const result = await response.json().catch(() => ({}));
         if (!response.ok) {
-          notify(result.error || "Could not end your shift. Please retry sign-out.");
+          setShiftSignoutFailed(true);
+          notify(result.error || "Shift close failed. You may sign out without closing the shift.");
           return;
         }
       } catch {
-        notify("Could not end your shift. Check your connection and retry sign-out.");
+        setShiftSignoutFailed(true);
+        notify("Shift close could not be confirmed. You may sign out without closing the shift.");
         return;
       }
     }
@@ -820,6 +823,22 @@ export default function DashboardClient({ profile, initialProducts }: Props) {
       )}
 
       {toast && <div className="toast">{toast}</div>}
+      {shiftSignoutFailed && profile.role === "EMPLOYEE" && <div role="alertdialog" aria-modal="true" aria-labelledby="shift-signout-fallback-title" className="fixed inset-0 z-[70] grid place-items-center bg-black/70 p-4">
+        <div className="card w-full max-w-md border-amber-300/30 p-5 shadow-2xl">
+          <div className="tag text-amber-200">SAFE SIGN-OUT OPTION</div>
+          <h2 id="shift-signout-fallback-title" className="mt-2 text-lg font-bold">Shift could not be closed</h2>
+          <p className="muted mt-2 text-sm">Your open shift will remain unchanged. No sign-out or departure time will be invented. You can retry the shift close, or sign out of the app now and ask the Boss to review the stale shift if it remains open.</p>
+          <div className="mt-4 flex flex-wrap justify-end gap-2">
+            <button type="button" className="btn btn-ghost text-xs" onClick={() => setShiftSignoutFailed(false)}>Stay signed in</button>
+            <button type="button" className="btn btn-ghost text-xs" onClick={() => { setShiftSignoutFailed(false); void signOut(); }}>Retry shift close</button>
+            <button type="button" className="btn btn-primary text-xs" onClick={async () => {
+              const { error: signOutError } = await supabase.auth.signOut();
+              if (signOutError) { notify("Could not sign out of the app. Please retry."); return; }
+              setShiftSignoutFailed(false); router.replace("/login"); router.refresh();
+            }}>Sign out anyway</button>
+          </div>
+        </div>
+      </div>}
       {workspaceNotificationToast && (
         <div role="status" aria-live="polite" className="fixed right-4 top-[88px] z-[60] w-[min(360px,calc(100vw-2rem))] card border-lime/30 bg-[#101010] p-4 shadow-2xl">
           <div className="flex items-start justify-between gap-3">

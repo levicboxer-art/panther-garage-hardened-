@@ -11,6 +11,8 @@ type InvoiceItem = {
   quantity: number;
   unit_price: number;
   effective_unit_price: number;
+  catalog_unit_price: number | null;
+  above_list_premium: number | null;
   current_stock: number | null;
   unit_cost?: number | null;
   gross_profit?: number | null;
@@ -144,17 +146,18 @@ export default function RecentInvoicesWorkspace({ role }: { role: "BOSS" | "EMPL
     {error && <div className="card p-3 text-sm text-red-300">{error}</div>}
     <div className="card">
       <div className="p-5 flex items-center justify-between gap-3">
-        <div><h3 className="font-bold">Invoice history</h3><p className="muted text-xs mt-1">Per-part sale price after allocated invoice discount; current quantity is shared across staff.</p></div>
+        <div><h3 className="font-bold">Invoice history</h3><p className="muted text-xs mt-1">Each stocked line shows its checkout-time catalog price, sold amount and above-list premium; premium is not gross profit.</p></div>
         <span className="muted text-xs shrink-0">Latest 100</span>
       </div>
       <div className="table-wrap"><table>
-        <thead><tr><th>INVOICE / DATE</th><th>SOLD BY / SERVICE</th><th>SOLD PARTS · QTY · SALE PRICE · STOCK</th>{isBoss && <th>PURCHASE COST · GROSS PROFIT</th>}<th>PAYMENT</th><th>CUSTOMER</th><th>TOTAL</th><th>BALANCE</th></tr></thead>
+        <thead><tr><th>INVOICE / DATE</th><th>SOLD BY / SERVICE</th><th>PART · QTY · LISTED / SOLD · PREMIUM · STOCK</th>{isBoss && <th>PURCHASE COST · GROSS PROFIT</th>}<th>PAYMENT</th><th>CUSTOMER</th><th>TOTAL</th><th>BALANCE</th></tr></thead>
         <tbody>{invoices.map((invoice) => <tr key={invoice.id}>
           <td><div className="font-semibold">{invoice.invoice_number}</div><div className="muted text-xs mt-1">{new Date(invoice.created_at).toLocaleString()}</div></td>
           <td><div className="font-semibold text-xs">{invoice.seller?.full_name || "Staff member"}</div>{invoice.service_performed && <div className="mt-2 min-w-[150px] text-[11px]"><div className="lime">Service fee: {money(Number(invoice.service_fee || 0))}</div><div className="muted">Mechanic: {invoice.mechanic_name || "—"}</div><div className="muted">Plate: {invoice.registration_number || "—"}</div>{invoice.service_notes && <div className="muted mt-1">{invoice.service_notes}</div>}</div>}</td>
           <td><div className="space-y-2">{(invoice.sale_items || []).map((item, index) => <div key={`${invoice.id}-${item.product_id}-${index}`} className="min-w-[230px]">
             <div className="font-semibold text-xs">{item.product_name} <span className="muted">· {item.item_type === "USED_NONSTOCK" ? "Used · non-stock" : item.sku}</span></div>
-            <div className="text-[11px] muted">{item.quantity} sold · {money(Number(item.effective_unit_price))} / unit</div>
+            <div className="text-[11px] muted">{item.quantity} sold · sold {money(Number(item.unit_price))} / unit ({money(Number(item.unit_price) * Number(item.quantity))} line amount)</div>
+            {item.item_type === "USED_NONSTOCK" ? <div className="text-[11px] muted">Catalog listed price: not applicable to used/non-stock item</div> : item.catalog_unit_price == null ? <div className="text-[11px] text-amber-200">Historical listed-price baseline unavailable</div> : <><div className="text-[11px] muted">Listed at checkout: {money(Number(item.catalog_unit_price))} / unit · net after invoice discount: {money(Number(item.effective_unit_price))} / unit</div><div className="text-[11px]">Above-list premium: <b className={Number(item.above_list_premium) > 0 ? "lime" : "muted"}>{money(Number(item.above_list_premium || 0))}</b> (before invoice discount)</div></>}
             <div className="text-[11px]">{item.item_type === "USED_NONSTOCK" ? <b className="muted">Not tracked in inventory</b> : <>Remaining stock: <b className={item.current_stock === 0 ? "text-amber-300" : "lime"}>{item.current_stock == null ? "Unavailable" : `${item.current_stock} units`}</b></>}</div>
           </div>)}</div></td>
           {isBoss && <td><div className="space-y-2">{(invoice.sale_items || []).map((item, index) => <div key={`${invoice.id}-profit-${item.product_id}-${index}`} className="min-w-[180px]">

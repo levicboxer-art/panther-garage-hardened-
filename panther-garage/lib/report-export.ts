@@ -15,6 +15,7 @@ type CsvEvent = {
   amount?: unknown;
   paid?: unknown;
   balance?: unknown;
+  aboveListPremium?: unknown;
   paymentMethod?: unknown;
   recordId?: unknown;
   details?: unknown;
@@ -143,6 +144,7 @@ const CSV_COLUMNS = [
   "Amount (RWF)",
   "Paid / received (RWF)",
   "Outstanding balance (RWF)",
+  "Above-list premium total (RWF)",
   "Payment method",
   "Additional event details",
   "Record ID",
@@ -263,6 +265,7 @@ export function serializeReportCsv(events: CsvEvent[], window: ReportWindow, gen
       numberOrNull(event.amount),
       numberOrNull(event.paid),
       numberOrNull(event.balance),
+      numberOrNull(event.aboveListPremium),
       event.paymentMethod,
       formatEventDetails(event.details),
       event.recordId,
@@ -310,7 +313,7 @@ export async function buildReportCsv(
   }
 
   const [saleItems, repairParts, orderItems, webOrderItems, batchRows, movementProducts, actors] = await Promise.all([
-    readRowsByIds(supabase, "sale_items", "id,sale_id,product_id,product_name,sku,quantity,unit_price,unit_cost,line_total", "sale_id", sales.map((row) => row.id)),
+    readRowsByIds(supabase, "sale_items", "id,sale_id,product_id,product_name,sku,quantity,unit_price,catalog_unit_price,unit_cost,line_total", "sale_id", sales.map((row) => row.id)),
     readRowsByIds(supabase, "repair_parts", "id,repair_job_id,product_id,product_name,sku,quantity,unit_price,unit_cost,line_total", "repair_job_id", repairs.map((row) => row.id)),
     readRowsByIds(supabase, "purchase_order_items", "id,purchase_order_id,product_name,sku,quantity_ordered,quantity_received,unit_cost,line_total", "purchase_order_id", orders.map((row) => row.id)),
     readRowsByIds(supabase, "customer_order_items", "id,order_id,product_name,sku,quantity,unit_price,line_total", "order_id", webOrders.map((row) => row.id)),
@@ -357,13 +360,32 @@ export async function buildReportCsv(
   groupLines(webOrderLines, webOrderItems, "order_id");
 
   const events: CsvEvent[] = [];
-  for (const row of sales) events.push({
-    eventAt: row.created_at, eventType: "SALE", reference: row.invoice_number, status: row.status,
-    actor: profiles.get(row.sold_by) || "Staff member", counterparty: customerNames.get(row.customer_id) || "Walk-in customer",
-    description: row.notes || "Sales invoice", amount: row.total, paid: row.amount_paid, balance: row.balance_due,
-    paymentMethod: row.payment_method, recordId: row.id,
-    details: { subtotal_rwf: row.subtotal, discount_rwf: row.discount, items: saleLines.get(row.id) || [] },
-  });
+  for (const row of sales) {
+    const lines: DbRow[] = (saleLines.get(row.id) || []).map((item) => ({
+      ...item,
+      sold_amount_rwf: Number(item.unit_price) * Number(item.quantity),
+      above_list_premium_rwf: item.catalog_unit_price == null
+        ? null
+        : Math.max(0, Number(item.unit_price) - Number(item.catalog_unit_price)) * Number(item.quantity),
+    }));
+    const aboveListPremium = lines.some((item) => item.catalog_unit_price == null)
+      ? null
+      : lines.reduce((sum, item) => sum + (item.above_list_premium_rwf || 0), 0);
+    events.push({
+      eventAt: row.created_at, eventType: "SALE", reference: row.invoice_number, status: row.status,
+      actor: profiles.get(row.sold_by) || "Staff member", counterparty: customerNames.get(row.customer_id) || "Walk-in customer",
+      description: row.notes || "Sales invoice", amount: row.total, paid: row.amount_paid, balance: row.balance_due,
+      aboveListPremium, paymentMethod: row.payment_method, recordId: row.id,
+      details: {
+        subtotal_rwf: row.subtotal,
+        discount_rwf: row.discount,
+        above_list_known_baseline_lines: lines.filter((item) => item.catalog_unit_price != null).length,
+        above_list_unknown_baseline_lines: lines.filter((item) => item.catalog_unit_price == null).length,
+        above_list_coverage_note: "Invoice above-list total is blank when any line has an unknown catalog baseline; item-level premium is available only where the checkout-time baseline was recorded.",
+        items: lines,
+      },
+    });
+  }
 
   for (const row of repairs) events.push({
     eventAt: row.received_at, eventType: "REPAIR_RECEIVED", reference: row.job_number, status: row.status,

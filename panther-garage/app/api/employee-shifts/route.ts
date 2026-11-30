@@ -55,7 +55,7 @@ export async function GET(request: Request) {
   }
 
   let query = staff.supabase.from("staff_shifts")
-    .select("id,employee_id,employee_name,started_at,ended_at,ended_by")
+    .select("id,employee_id,employee_name,started_at,ended_at,ended_by,closure_kind")
     .order("started_at", { ascending: false }).order("id", { ascending: false })
     .range(offset, offset + SHIFT_PAGE_SIZE);
   if (requestedEmployee && requestedEmployee !== "ALL") query = query.eq("employee_id", requestedEmployee);
@@ -67,7 +67,7 @@ export async function GET(request: Request) {
   const nextOffset = offset + shifts.length;
   if (!ids.length) return NextResponse.json({ shifts: [], role: staff.profile!.role, has_more_shifts: false, next_offset: nextOffset, employee_options: employeeOptions });
 
-  const [salesResult, repairsResult, activityResult] = await Promise.all([
+  const [salesResult, repairsResult, activityResult, resolutionResult] = await Promise.all([
     collectPages((from, to) => staff.supabase.from("sales")
       .select("id,shift_id,invoice_number,created_at,total,amount_paid,balance_due,status,service_performed,service_fee,mechanic_name,motorcycle_plate,service_description,sale_items(product_name,sku,quantity,item_type)")
       .in("shift_id", ids).eq("status", "COMPLETED")
@@ -79,15 +79,20 @@ export async function GET(request: Request) {
       .select("id,shift_id,repair_job_id,old_status,new_status,note,created_at,job:repair_jobs!repair_status_history_repair_job_id_fkey(job_number,customer_id,motorcycle_make,motorcycle_model,registration_number,reported_issue,status,total_cost,received_at,completed_at,customers(full_name,phone),assigned:profiles!repair_jobs_assigned_to_fkey(full_name))")
       .in("shift_id", ids)
       .order("created_at", { ascending: true }).order("id", { ascending: true }).range(from, to)),
+    staff.supabase.from("staff_shift_resolution_audit")
+      .select("id,shift_id,employee_id,supervisor_id,supervisor_name,action,reason,recorded_at,before_data,after_data")
+      .in("shift_id", ids).order("recorded_at", { ascending: false }).limit(1000),
   ]);
   if (salesResult.error) return dbErrorResponse(503, salesResult.error);
   if (repairsResult.error) return dbErrorResponse(503, repairsResult.error);
   if (activityResult.error) return dbErrorResponse(503, activityResult.error);
+  if (resolutionResult.error) return dbErrorResponse(503, resolutionResult.error);
 
   const byId = new Map<string, any>();
   for (const shift of shifts) {
     byId.set(shift.id, {
       ...shift,
+      recovery_audit: (resolutionResult.data || []).find((audit: any) => audit.shift_id === shift.id) || null,
       sales: [],
       repair_intakes: [],
       repair_activity: [],
@@ -156,14 +161,25 @@ export async function GET(request: Request) {
 export async function POST(req: Request) {
   const staff = await getStaff();
   if (staff.response) return staff.response;
-  if (staff.profile!.role !== "EMPLOYEE") {
-    return NextResponse.json({ error: "Only employee accounts have employee shift sessions." }, { status: 403 });
-  }
-
-  let body: { action?: unknown };
-  try { body = await readJson<{ action?: unknown }>(req, 8 * 1024); }
+  let body: { action?: unknown; shift_id?: unknown; reason?: unknown };
+  try { body = await readJson<{ action?: unknown; shift_id?: unknown; reason?: unknown }>(req, 8 * 1024); }
   catch (error) { return invalidBodyResponse(error); }
   const action = String(body.action || "");
+  if (action === "recover_stale") {
+    if (staff.profile!.role !== "BOSS") return NextResponse.json({ error: "Only the Boss may recover a stale employee shift." }, { status: 403 });
+    const shiftId = String(body.shift_id || "");
+    const reason = String(body.reason || "").trim();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(shiftId)
+      || reason.length < 10 || reason.length > 1000) {
+      return NextResponse.json({ error: "Choose a valid shift and enter a recovery reason of 10 to 1000 characters." }, { status: 400 });
+    }
+    const { data, error } = await staff.supabase.rpc("recover_stale_employee_shift", { p_shift_id: shiftId, p_reason: reason });
+    if (error) return dbErrorResponse(400, error);
+    return NextResponse.json({ shift: data, action });
+  }
+  if (staff.profile!.role !== "EMPLOYEE") {
+    return NextResponse.json({ error: "Only employee accounts can start or end their own shift." }, { status: 403 });
+  }
   if (action !== "start" && action !== "end") {
     return NextResponse.json({ error: "Choose a valid shift action." }, { status: 400 });
   }
