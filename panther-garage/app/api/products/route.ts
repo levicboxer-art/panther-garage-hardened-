@@ -427,6 +427,12 @@ export async function DELETE(request: Request) {
     if (error.code === "P0002") {
       return NextResponse.json({ error: "That product no longer exists. Refresh the inventory." }, { status: 404 });
     }
+    if (error.code === "23503") {
+      return NextResponse.json(
+        { error: "Cannot remove this product because one or more records still reference it. History and inventory batches are never altered; linked products must remain." },
+        { status: 409 },
+      );
+    }
     if (error.code === "42501") {
       return NextResponse.json({ error: "Only an active BOSS can remove products." }, { status: 403 });
     }

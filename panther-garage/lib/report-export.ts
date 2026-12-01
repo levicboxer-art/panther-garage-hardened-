@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 type DbRow = Record<string, any>;
 type CsvEvent = {
   eventAt: string;
+  expenseDate?: unknown;
   eventType: string;
   reference?: unknown;
   status?: unknown;
@@ -130,6 +131,7 @@ const isoDay = (value: string) => value.length === 10 ? `${value}T12:00:00.000Z`
 
 const CSV_COLUMNS = [
   "Event date and time (UTC)",
+  "Expense date",
   "Report period",
   "Category",
   "Event",
@@ -251,6 +253,7 @@ export function serializeReportCsv(events: CsvEvent[], window: ReportWindow, gen
   for (const event of ordered) {
     const row = [
       event.eventAt,
+      event.expenseDate,
       window.label,
       eventCategory(event.eventType),
       eventLabel(event.eventType),
@@ -443,9 +446,10 @@ export async function buildReportCsv(
   }
   for (const row of expenses) events.push({
     eventAt: row.created_at, eventType: "EXPENSE", reference: row.reference || row.id, status: row.status,
-    actor: profiles.get(row.recorded_by) || "Staff member", description: `${row.category}: ${row.description} · expense date ${row.expense_date}`,
-    amount: row.amount, paid: row.status === "APPROVED" ? row.amount : null, paymentMethod: row.payment_method, recordId: row.id,
-    details: { approved_by: profiles.get(row.approved_by) || null, approved_at: row.approved_at },
+    expenseDate: row.expense_date,
+    actor: profiles.get(row.recorded_by) || "Staff member", description: `${row.category}: ${row.description}`,
+    amount: row.amount, paymentMethod: row.payment_method, recordId: row.id,
+    details: { expense_date: row.expense_date, recorded_at: row.created_at, approved_by: profiles.get(row.approved_by) || null, approved_at: row.approved_at },
   });
 
   for (const row of webOrders) events.push({

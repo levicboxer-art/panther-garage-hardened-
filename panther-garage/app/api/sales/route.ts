@@ -115,12 +115,20 @@ export async function POST(req: Request) {
   const submittedService = body.service && typeof body.service === "object" ? body.service : {};
   const servicePerformed = submittedService.performed === true;
   const serviceFee = servicePerformed ? Number(submittedService.fee ?? 0) : 0;
-  const mechanicName = servicePerformed ? String(submittedService.mechanic_name || "").trim() : "";
+  let mechanicName = "";
+  const mechanicId = servicePerformed ? String(submittedService.mechanic_id || "").trim() : "";
+  if (servicePerformed && mechanicId) {
+    const { data: mechanics, error: mechanicError } = await s.supabase.rpc("list_active_mechanics");
+    if (mechanicError) return dbErrorResponse(503, mechanicError);
+    const selectedMechanic = (mechanics || []).find((mechanic: any) => mechanic.id === mechanicId);
+    if (!selectedMechanic) return NextResponse.json({ error: "Choose a mechanic from the current active roster." }, { status: 400 });
+    mechanicName = selectedMechanic.full_name;
+  }
   const registrationNumber = servicePerformed ? String(submittedService.registration_number || "").trim() : "";
   const serviceNotes = servicePerformed ? String(submittedService.notes || "").trim() : "";
   if (!Number.isFinite(serviceFee) || serviceFee < 0 || serviceFee > 100000000
     || mechanicName.length > 120 || registrationNumber.length > 32 || serviceNotes.length > 240
-    || (servicePerformed && (!mechanicName || !registrationNumber))) {
+    || (servicePerformed && (!mechanicId || !mechanicName || !registrationNumber))) {
     return NextResponse.json({ error: "For a service sale, enter a valid fee, mechanic name, and motorcycle plate." }, { status: 400 });
   }
 

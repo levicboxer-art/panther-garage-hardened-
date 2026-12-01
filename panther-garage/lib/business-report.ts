@@ -56,7 +56,7 @@ export async function buildBusinessReport(supabase: SupabaseClient, window: Repo
   const previousBefore = new Date(new Date(dayStart(window.previousTo)).getTime() + 86_400_000).toISOString();
   const trendFrom = monthStart(window.to, -5);
 
-  const [salesRes, trendSalesRes, previousSalesRes, saleItemsRes, repairsRes, repairPartsRes, expensesRes, previousExpensesRes,
+  const [salesRes, trendSalesRes, previousSalesRes, saleItemsRes, repairsRes, repairPartsRes, completedRepairsRes, completedRepairPartsRes, expensesRes, previousExpensesRes,
     productsRes, batchesRes, movementsRes, purchaseOrdersRes, invoicesRes, customersRes, previousCustomersRes] = await Promise.all([
     supabase.from("sales").select("id,invoice_number,customer_id,payment_method,subtotal,discount,total,amount_paid,balance_due,status,created_at,sold_by,service_performed,service_fee,mechanic_name,registration_number:motorcycle_plate,service_notes:service_description,seller:profiles!sales_sold_by_fkey(full_name)").gte("created_at", after).lt("created_at", before).order("created_at", { ascending: false }).limit(10000),
     supabase.from("sales").select("total,amount_paid,status,created_at").gte("created_at", dayStart(trendFrom)).lt("created_at", before).limit(20000),
@@ -64,6 +64,8 @@ export async function buildBusinessReport(supabase: SupabaseClient, window: Repo
     supabase.from("sale_items").select("id,sale_id,product_id,product_name,sku,quantity,unit_price,catalog_unit_price,unit_cost,line_total,item_type,cost_known,sales!inner(created_at,status)").eq("sales.status", "COMPLETED").gte("sales.created_at", after).lt("sales.created_at", before).limit(20000),
     supabase.from("repair_jobs").select("id,job_number,customer_id,motorcycle_make,motorcycle_model,registration_number,reported_issue,status,labour_fee,parts_total,total_cost,received_by,assigned_to,received_at,completed_at,collected_at,receiver:profiles!repair_jobs_received_by_fkey(full_name),assigned:profiles!repair_jobs_assigned_to_fkey(full_name)").gte("received_at", after).lt("received_at", before).limit(10000),
     supabase.from("repair_parts").select("id,repair_job_id,product_id,product_name,sku,quantity,unit_price,unit_cost,line_total,repair_jobs!inner(received_at,status)").gte("repair_jobs.received_at", after).lt("repair_jobs.received_at", before).limit(20000),
+    supabase.from("repair_jobs").select("id,status,labour_fee,parts_total,total_cost,completed_at").in("status", ["READY", "COLLECTED"]).gte("completed_at", after).lt("completed_at", before).limit(10000),
+    supabase.from("repair_parts").select("id,repair_job_id,quantity,unit_cost,repair_jobs!inner(completed_at,status)").in("repair_jobs.status", ["READY", "COLLECTED"]).gte("repair_jobs.completed_at", after).lt("repair_jobs.completed_at", before).limit(20000),
     supabase.from("garage_expenses").select("id,category,description,amount,expense_date,payment_method,reference,status,created_at").gte("expense_date", window.from).lte("expense_date", window.to).limit(10000),
     supabase.from("garage_expenses").select("id,amount,expense_date,status").gte("expense_date", window.previousFrom).lte("expense_date", window.previousTo).limit(10000),
     supabase.from("products").select("id,name,sku,category,compatibility,selling_price,minimum_stock,active").limit(10000),
@@ -75,7 +77,7 @@ export async function buildBusinessReport(supabase: SupabaseClient, window: Repo
     supabase.from("customers").select("id,created_at").gte("created_at", previousAfter).lt("created_at", previousBefore).limit(10000),
   ]);
 
-  const failed = [salesRes, trendSalesRes, previousSalesRes, saleItemsRes, repairsRes, repairPartsRes, expensesRes, previousExpensesRes, productsRes, batchesRes, movementsRes, purchaseOrdersRes, invoicesRes, customersRes, previousCustomersRes].find((result) => result.error);
+  const failed = [salesRes, trendSalesRes, previousSalesRes, saleItemsRes, repairsRes, repairPartsRes, completedRepairsRes, completedRepairPartsRes, expensesRes, previousExpensesRes, productsRes, batchesRes, movementsRes, purchaseOrdersRes, invoicesRes, customersRes, previousCustomersRes].find((result) => result.error);
   if (failed?.error) throw new Error(failed.error.message);
 
   const sales = (salesRes.data || []) as Row[];
@@ -85,6 +87,8 @@ export async function buildBusinessReport(supabase: SupabaseClient, window: Repo
   const saleItems = (saleItemsRes.data || []) as Row[];
   const repairs = (repairsRes.data || []) as Row[];
   const repairParts = (repairPartsRes.data || []) as Row[];
+  const completedRepairs = (completedRepairsRes.data || []) as Row[];
+  const completedRepairParts = (completedRepairPartsRes.data || []) as Row[];
   const expenses = (expensesRes.data || []) as Row[];
   const previousExpenses = (previousExpensesRes.data || []) as Row[];
   const products = (productsRes.data || []) as Row[];
@@ -127,16 +131,19 @@ export async function buildBusinessReport(supabase: SupabaseClient, window: Repo
   }, {});
   const serviceRevenue = Object.values(serviceGroups).map((item) => ({ service: item.service, revenue: round(item.revenue), jobs: item.jobs })).sort((a, b) => b.revenue - a.revenue);
   const serviceDemand = Object.values(serviceGroups).map((item) => ({ label: item.label, value: item.jobs })).sort((a, b) => b.value - a.value);
-  const repairPartsRevenue = round(repairClosed.reduce((sum, row) => sum + n(row.parts_total), 0));
-  const repairLabourRevenue = round(repairClosed.reduce((sum, row) => sum + n(row.labour_fee), 0));
-  const repairPartsCost = round(repairParts.filter((row) => ["READY", "COLLECTED"].includes(row.repair_jobs?.status || ""))
+  const repairPartsRevenue = round(completedRepairs.reduce((sum, row) => sum + n(row.parts_total), 0));
+  const repairLabourRevenue = round(completedRepairs.reduce((sum, row) => sum + n(row.labour_fee), 0));
+  const completedRepairJobValue = round(completedRepairs.reduce((sum, row) => sum + n(row.total_cost), 0));
+  const repairPartsCost = round(completedRepairParts
     .reduce((sum, row) => sum + n(row.unit_cost) * n(row.quantity), 0));
   const cogs = round(partsCost + repairPartsCost);
-  const grossProfit = round(partsRevenue + saleServiceRevenue + repairPartsRevenue - cogs);
+  const recognizedRevenue = round(partsRevenue + saleServiceRevenue + repairPartsRevenue + repairLabourRevenue);
+  const grossProfit = round(partsRevenue + saleServiceRevenue + repairPartsRevenue + repairLabourRevenue - cogs);
   const approvedExpenses = expenses.filter((row) => row.status === "APPROVED");
   const operatingExpenses = round(approvedExpenses.reduce((sum, row) => sum + n(row.amount), 0));
-  const netOperatingResult = round(grossProfit + repairLabourRevenue - operatingExpenses);
-  const completedRepairParts = repairParts.filter((row) => ["READY", "COLLECTED"].includes(row.repair_jobs?.status || ""));
+  const pendingExpenses = expenses.filter((row) => row.status === "PENDING");
+  const pendingOperatingExpenses = round(pendingExpenses.reduce((sum, row) => sum + n(row.amount), 0));
+  const netProfit = round(grossProfit - operatingExpenses);
   const hasCompleteCostData = [...saleItems, ...completedRepairParts].every((row) => row.cost_known !== false && row.unit_cost !== null && row.unit_cost !== undefined);
   const previousRevenue = round(previousSales.reduce((sum, row) => sum + n(row.total), 0));
   const previousExpenseTotal = round(previousExpenses.filter((row) => row.status === "APPROVED").reduce((sum, row) => sum + n(row.amount), 0));
@@ -274,7 +281,7 @@ export async function buildBusinessReport(supabase: SupabaseClient, window: Repo
     const referenceLabel = relatedReference || `${String(movement.reference_type || "MOV").replace(/[^a-z\d]/gi, "-")}-${shortReference(movement.reference_id || movement.id)}`;
     return { ...movement, product_name: product?.name || null, product_sku: product?.sku || null, reference_label: referenceLabel };
   });
-  const resultStatus = !hasCompleteCostData ? "INCOMPLETE" : netOperatingResult > 0 ? "PROFIT" : netOperatingResult < 0 ? "LOSS" : "BREAK_EVEN";
+  const resultStatus = !hasCompleteCostData ? "INCOMPLETE" : netProfit > 0 ? "PROFIT" : netProfit < 0 ? "LOSS" : "BREAK_EVEN";
   return {
     meta: { business_name: "Panther Legacy Garage", currency: "RWF", category, from: window.from, to: window.to, previous_from: window.previousFrom, previous_to: window.previousTo, generated_at: new Date().toISOString(), timezone: "UTC" },
     availability: { profit: hasCompleteCostData ? "AVAILABLE" : "Not available – incomplete cost data", payments: "Sales amount_paid records only; external PowerPay transaction records are not present in the PGMS schema.", repair_payments: "Not available – repair payment records are not present in the PGMS schema." },
@@ -282,21 +289,21 @@ export async function buildBusinessReport(supabase: SupabaseClient, window: Repo
       total_sales_revenue: salesRevenue, total_successful_payments_collected: collected, outstanding_customer_balances: customerBalance,
       total_above_list_premiums: aboveListPremiumTotal,
       above_list_unknown_baseline_lines: unknownCatalogBaselineLineCount,
-      total_cost_of_goods_sold: hasCompleteCostData ? cogs : null, gross_profit: hasCompleteCostData ? grossProfit : null, total_operating_expenses: operatingExpenses,
-      net_operating_result: hasCompleteCostData ? netOperatingResult : null, total_stock_purchase_value: stockPurchaseValue, estimated_potential_sales_value: potentialSalesValue,
-      total_completed_repairs: repairClosed.length, total_pending_repairs: repairPending.length, total_products_in_stock: inventory.filter((row) => row.quantity_in_stock > 0).length,
+      total_cost_of_goods_sold: hasCompleteCostData ? cogs : null, gross_profit: hasCompleteCostData ? grossProfit : null, total_operating_expenses: operatingExpenses, pending_operating_expenses: pendingOperatingExpenses,
+      net_profit: hasCompleteCostData ? netProfit : null, net_operating_result: hasCompleteCostData ? netProfit : null, total_stock_purchase_value: stockPurchaseValue, estimated_potential_sales_value: potentialSalesValue,
+      total_completed_repairs: completedRepairs.length, total_pending_repairs: repairPending.length, total_products_in_stock: inventory.filter((row) => row.quantity_in_stock > 0).length,
       total_units_in_stock: inventory.reduce((sum, row) => sum + row.quantity_in_stock, 0), revenue_change_pct: change(salesRevenue, previousRevenue), expense_change_pct: change(operatingExpenses, previousExpenseTotal), result_status: resultStatus,
       completed_sales_count: completedSales.length, average_sale_value: completedSales.length ? round(salesRevenue / completedSales.length) : 0,
       most_purchased_product: mostPurchasedProduct?.product_name || null, most_purchased_quantity: mostPurchasedProduct ? n(mostPurchasedProduct.units) : null,
       highest_revenue_product: highestRevenueProduct?.product_name || null, highest_revenue_product_amount: highestRevenueProduct ? n(highestRevenueProduct.revenue) : null,
       highest_gross_profit_product: highestProfitProduct?.product_name || null, highest_gross_profit_product_amount: highestProfitProduct ? n(highestProfitProduct.gross_profit) : null,
     },
-    financial: { gross_sales: grossSales, discounts, net_sales_revenue: salesRevenue, spare_parts_revenue: partsRevenue, sale_service_revenue: saleServiceRevenue, repair_service_revenue: repairRevenue, total_above_list_premiums: aboveListPremiumTotal, cost_of_goods_sold: hasCompleteCostData ? cogs : null, gross_profit: hasCompleteCostData ? grossProfit : null, gross_profit_margin_pct: hasCompleteCostData && salesRevenue > 0 ? round((grossProfit / salesRevenue) * 100) : null, operating_expenses: operatingExpenses, net_operating_result: hasCompleteCostData ? netOperatingResult : null, result_status: resultStatus, refunds: null, note: `Above-list premium is the gross price premium over the checkout-time catalog price before invoice discount, not profit. The premium total includes only lines with a recorded checkout-time catalog baseline; ${unknownCatalogBaselineLineCount} historical line(s) have unknown baselines and are excluded. Refund records are not present in the PGMS schema; refund amount is not available rather than zero.` },
+    financial: { gross_sales: grossSales, discounts, net_sales_revenue: salesRevenue, spare_parts_revenue: partsRevenue, sale_service_revenue: saleServiceRevenue, repair_parts_revenue: repairPartsRevenue, repair_labour_job_value_not_payment: repairLabourRevenue, total_above_list_premiums: aboveListPremiumTotal, cost_of_goods_sold: hasCompleteCostData ? cogs : null, gross_profit: hasCompleteCostData ? grossProfit : null, gross_profit_margin_pct: hasCompleteCostData && recognizedRevenue > 0 ? round((grossProfit / recognizedRevenue) * 100) : null, operating_expenses: operatingExpenses, pending_operating_expenses: pendingOperatingExpenses, net_profit: hasCompleteCostData ? netProfit : null, net_operating_result: hasCompleteCostData ? netProfit : null, result_status: resultStatus, refunds: null, note: `Net profit is cost-based gross profit minus approved operating expenses for expenses whose expense date falls in this period. Gross profit includes completed invoice revenue and completed workshop job value (including labor fees) less recorded parts costs; repair-job payments are not tracked, so these job values are not evidence of cash collected. Pending staff expenses (${pendingOperatingExpenses.toLocaleString("en-RW")} RWF) are excluded until Boss approval. Supplier inventory purchases are not operating expenses. Above-list premium is the gross price premium over the checkout-time catalog price before invoice discount, not profit and not added again to gross profit. The premium total includes only lines with a recorded checkout-time catalog baseline; ${unknownCatalogBaselineLineCount} historical line(s) have unknown baselines and are excluded. Refund records are not present in the PGMS schema; refund amount is not available rather than zero.` },
     sales: { invoices: completedSales.map((row) => ({ invoice: row.invoice_number, date: row.created_at, employee: row.seller?.full_name || "Staff member", total: n(row.total), discount: n(row.discount), amount_paid: n(row.amount_paid), balance_due: n(row.balance_due), payment_method: row.payment_method, service_performed: Boolean(row.service_performed), service_fee: n(row.service_fee), mechanic_name: row.mechanic_name || null, registration_number: row.registration_number || null, service_notes: row.service_notes || null })), items: saleLineDetails, above_list_premium_total: aboveListPremiumTotal, above_list_unknown_baseline_lines: unknownCatalogBaselineLineCount, above_list_items: saleLineDetails.filter((item) => (item.above_list_premium || 0) > 0), employee_day_summary: employeeDaySales, trend: salesTrend, product_sales: productSales, average_order_value: completedSales.length ? round(salesRevenue / completedSales.length) : 0 },
     payments: { successful_count: completedSales.filter((row) => n(row.amount_paid) > 0).length, successful_value: collected, pending_count: null, failed_count: null, refunded_count: null, unreconciled_count: null, by_method: paymentsByMethod, transactions: completedSales.map((row) => ({ reference: row.invoice_number, date: row.created_at, amount: n(row.amount_paid), status: n(row.amount_paid) > 0 ? "RECORDED_COLLECTION" : "OUTSTANDING_BALANCE", method: row.payment_method, related_sale: row.id, reconciliation_status: "SALE_RECORD_ONLY" })) },
     inventory: { summary: { distinct_products: inventory.length, units_in_stock: inventory.reduce((sum, row) => sum + row.quantity_in_stock, 0), stock_purchase_value: stockPurchaseValue, estimated_potential_sales_value: potentialSalesValue, low_stock_products: inventory.filter((row) => row.stock_status === "LOW_STOCK").length, out_of_stock_products: inventory.filter((row) => row.stock_status === "OUT_OF_STOCK").length }, products: inventory, movements: readableMovements },
-    repairs: { summary: { total_jobs: repairs.length, completed_jobs: repairClosed.length, pending_jobs: repairPending.length, cancelled_jobs: repairCancelled.length, repair_service_revenue: repairRevenue, parts_consumed: repairParts.reduce((sum, row) => sum + n(row.quantity), 0), average_completion_days: repairClosed.length ? round(repairClosed.reduce((sum, row) => sum + (row.completed_at ? (new Date(row.completed_at).getTime() - new Date(row.received_at).getTime()) / 86_400_000 : 0), 0) / repairClosed.length) : null }, service_demand: serviceDemand, service_revenue: serviceRevenue, employee_day_intakes: repairIntakeGroups, jobs: repairsTable },
-    expenses: { summary: { total_expenses: operatingExpenses, supplier_purchases: round(purchaseOrders.filter((row) => row.status !== "CANCELLED").reduce((sum, row) => sum + n(row.subtotal), 0)), purchase_orders: purchaseOrders.length, outstanding_supplier_balances: round(invoices.reduce((sum, row) => sum + Math.max(0, n(row.amount) - n(row.paid_amount)), 0)) }, by_category: expensesByCategory, transactions: expenses.map((row) => ({ date: row.expense_date, reference: row.reference || `EXP-${shortReference(row.id)}`, category: row.category, description: row.description, amount: n(row.amount), status: row.status, payment_method: row.payment_method })) },
+    repairs: { summary: { total_jobs: repairs.length, completed_jobs: repairClosed.length, pending_jobs: repairPending.length, cancelled_jobs: repairCancelled.length, repair_service_revenue: repairRevenue, completed_job_value_not_payment: completedRepairJobValue, parts_consumed: repairParts.reduce((sum, row) => sum + n(row.quantity), 0), average_completion_days: repairClosed.length ? round(repairClosed.reduce((sum, row) => sum + (row.completed_at ? (new Date(row.completed_at).getTime() - new Date(row.received_at).getTime()) / 86_400_000 : 0), 0) / repairClosed.length) : null }, service_demand: serviceDemand, service_revenue: serviceRevenue, employee_day_intakes: repairIntakeGroups, jobs: repairsTable },
+    expenses: { summary: { total_expenses: operatingExpenses, pending_expenses: pendingOperatingExpenses, pending_expense_count: pendingExpenses.length, supplier_purchases: round(purchaseOrders.filter((row) => row.status !== "CANCELLED").reduce((sum, row) => sum + n(row.subtotal), 0)), purchase_orders: purchaseOrders.length, outstanding_supplier_balances: round(invoices.reduce((sum, row) => sum + Math.max(0, n(row.amount) - n(row.paid_amount)), 0)) }, by_category: expensesByCategory, transactions: expenses.map((row) => ({ date: row.expense_date, recorded_at: row.created_at, reference: row.reference || `EXP-${shortReference(row.id)}`, category: row.category, description: row.description, amount: n(row.amount), status: row.status, payment_method: row.payment_method })) },
     purchases: purchaseOrders.map((row) => ({ purchase_order: row.order_number || `PO-${shortReference(row.id)}`, date: row.order_date || row.created_at, supplier_id: row.supplier_id, status: row.status, subtotal: n(row.subtotal), accounting_treatment: "INVENTORY_PURCHASE_NOT_OPERATING_EXPENSE" })),
     customers: { registered: customers.length, new_customers: customersInPeriod.length, returning_customers: returningCustomerIds.size, total_customer_orders: customerIds.size, average_order_value: completedSales.length ? round(salesRevenue / completedSales.length) : 0, most_active_customer_count: [...visits.values()].sort((a, b) => b - a).slice(0, 10), outstanding_balances: customerBalance },
     insights: alerts.map((alert) => ({ ...alert, color: alert.severity === "RED" ? "RED" : alert.severity === "AMBER" ? "AMBER" : "BLUE" })),

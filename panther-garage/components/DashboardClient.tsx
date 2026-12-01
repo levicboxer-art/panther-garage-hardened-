@@ -7,6 +7,8 @@ import LanguageSwitcher from "@/components/LanguageSwitcher";
 import { canAccess } from "@/lib/rbac";
 import ThemeToggle, { type DashboardTheme } from "@/components/ThemeToggle";
 import SalesWorkspace from "@/components/SalesWorkspace";
+import ExpensesWorkspace from "@/components/ExpensesWorkspace";
+import MechanicRoster from "@/components/MechanicRoster";
 import RecentInvoicesWorkspace from "@/components/RecentInvoicesWorkspace";
 import PurchasingWorkspace from "@/components/PurchasingWorkspace";
 import ReportsWorkspace from "@/components/ReportsWorkspace";
@@ -49,6 +51,7 @@ import {
   Bot,
   ShieldAlert,
   MessageCircle,
+  Wallet,
 } from "lucide-react";
 
 type Product = {
@@ -124,6 +127,7 @@ const nav = [
   ["Import", FileUp],
   ["Catalogue review", Tags],
   ["Sales", ShoppingCart],
+  ["Expenses", Wallet],
   ["Recent invoices", ReceiptText],
   ["Customers", Users],
   ["Bookings", Clock3],
@@ -639,7 +643,8 @@ export default function DashboardClient({ profile, initialProducts }: Props) {
           {tab === "Insights" && profile.role === "BOSS" ? <BIWorkspace /> : null}
 
           {tab === "Employees" && profile.role === "BOSS" && (
-            <div className="card">
+            <div className="space-y-4">
+              <div className="card">
               <div className="p-5 flex justify-between items-center">
                 <div>
                   <h3 className="font-bold">Employee accounts</h3>
@@ -689,6 +694,8 @@ export default function DashboardClient({ profile, initialProducts }: Props) {
                   <p className="p-5 text-sm muted">No employee accounts found.</p>
                 )}
               </div>
+              </div>
+              <MechanicRoster />
             </div>
           )}
 
@@ -701,6 +708,7 @@ export default function DashboardClient({ profile, initialProducts }: Props) {
               onAssistantProductHandled={clearAssistantSelection}
             />
           ) : null}
+          {tab === "Expenses" ? <ExpensesWorkspace role={profile.role} /> : null}
           {tab === "Recent invoices" ? <RecentInvoicesWorkspace role={profile.role} /> : null}
           {tab === "Bookings" ? <BookingsWorkspace /> : null}
           {tab === "Online Orders" ? <OrdersWorkspace /> : null}
@@ -721,6 +729,7 @@ export default function DashboardClient({ profile, initialProducts }: Props) {
               "Catalogue review",
               "Employees",
               "Sales",
+              "Expenses",
               "Recent invoices",
               "Customers",
               "Bookings",

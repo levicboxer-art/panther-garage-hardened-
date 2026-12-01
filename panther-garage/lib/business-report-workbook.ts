@@ -340,8 +340,8 @@ function addSummarySheet(workbook: ExcelJS.Workbook, report: Row, images: { tren
   addKpi(sheet, 2, "Total Sales Revenue", k.total_sales_revenue, revenueChange, LIGHT_GREEN);
   addKpi(sheet, 5, "Payments Collected", k.total_successful_payments_collected, "Recorded sale collections only", LIGHT_BLUE);
   addKpi(sheet, 8, "Gross Profit", k.gross_profit, fin.gross_profit_margin_pct === null || fin.gross_profit_margin_pct === undefined ? "Not available – cost data incomplete" : `${fin.gross_profit_margin_pct}% gross margin`, fin.gross_profit === null ? LIGHT_AMBER : LIGHT_GREEN);
-  const result = k.net_operating_result;
-  addKpi(sheet, 11, "Net Result", result, k.result_status || "Not available", result !== null && result < 0 ? LIGHT_RED : LIGHT_GREEN, result !== null && result < 0);
+  const result = k.net_profit ?? k.net_operating_result;
+  addKpi(sheet, 11, "Net Profit", result, "Gross profit − approved operating expenses", result !== null && result < 0 ? LIGHT_RED : LIGHT_GREEN, result !== null && result < 0);
   [7, 8, 9].forEach((row) => { sheet.getRow(row).height = row === 8 ? 30 : 23; });
 
   addSectionBar(sheet, 11, "Sales Trend (Last 6 Months)", 2, 6);
@@ -402,13 +402,14 @@ function addSummarySheet(workbook: ExcelJS.Workbook, report: Row, images: { tren
     ["Above-list premiums (before invoice discount; not profit)", valueOrUnavailable(fin.total_above_list_premiums), grossSales ? Number(fin.total_above_list_premiums || 0) / grossSales : null, `${Number(report.sales?.above_list_unknown_baseline_lines || 0)} historical lines excluded (unknown baseline)`, ""],
     ["Cost of Goods Sold", valueOrUnavailable(fin.cost_of_goods_sold), grossSales && fin.cost_of_goods_sold !== null ? Number(fin.cost_of_goods_sold) / grossSales : null, "", ""],
     ["Gross Profit", valueOrUnavailable(fin.gross_profit), grossSales && fin.gross_profit !== null ? Number(fin.gross_profit) / grossSales : null, "", fin.result_status || ""],
-    ["Operating Expenses", valueOrUnavailable(fin.operating_expenses), grossSales ? Number(fin.operating_expenses || 0) / grossSales : null, k.expense_change_pct === null || k.expense_change_pct === undefined ? "" : `${k.expense_change_pct}% vs previous period`, ""],
-    ["Net Result (Profit/Loss)", valueOrUnavailable(fin.net_operating_result), grossSales && fin.net_operating_result !== null ? Number(fin.net_operating_result) / grossSales : null, "", fin.result_status || ""],
+    ["Approved Operating Expenses", valueOrUnavailable(fin.operating_expenses), grossSales ? Number(fin.operating_expenses || 0) / grossSales : null, k.expense_change_pct === null || k.expense_change_pct === undefined ? "" : `${k.expense_change_pct}% vs previous period`, ""],
+    ["Pending Expenses (excluded until approval)", valueOrUnavailable(fin.pending_operating_expenses), grossSales ? Number(fin.pending_operating_expenses || 0) / grossSales : null, "", "PENDING"],
+    ["Net Profit = Gross Profit − Approved Expenses", valueOrUnavailable(fin.net_profit ?? fin.net_operating_result), grossSales && (fin.net_profit ?? fin.net_operating_result) !== null ? Number(fin.net_profit ?? fin.net_operating_result) / grossSales : null, "", fin.result_status || ""],
   ];
   addTable(sheet, 24, 2, ["Category", "Amount (RWF)", "% of Sales", "vs Previous", "Status"], financialRows, {
     moneyCols: [1],
     percentCols: [2],
-    highlight: (row) => String(row[0]).includes("Gross Profit") ? LIGHT_GREEN : String(row[0]).includes("Net Result") && fin.result_status === "LOSS" ? LIGHT_RED : null,
+    highlight: (row) => String(row[0]).includes("Gross Profit") ? LIGHT_GREEN : String(row[0]).includes("Net Profit") && fin.result_status === "LOSS" ? LIGHT_RED : String(row[0]).includes("Pending Expenses") ? LIGHT_AMBER : null,
   });
   const payRows = (report.payments?.by_method || []).slice(0, 5).map((item: Row) => [item.method, item.count, item.amount, report.payments.successful_value ? Number(item.amount) / Number(report.payments.successful_value) : 0]);
   payRows.push(["Total Collected", report.payments?.successful_count ?? 0, report.payments?.successful_value ?? 0, report.payments?.successful_value ? 1 : 0]);
@@ -454,6 +455,7 @@ function addPerformanceSheet(workbook: ExcelJS.Workbook, report: Row, demandImag
   const expenses = report.expenses || {};
   const expenseRows = (expenses.by_category || []).slice(0, 5).map((item: Row) => [item.category || "Unclassified", item.amount, item.count]);
   expenseRows.push(["Supplier Purchases (inventory; not OPEX)", expenses.summary?.supplier_purchases ?? 0, expenses.summary?.purchase_orders ?? 0]);
+  expenseRows.push(["Pending Expenses (excluded until Boss approval)", expenses.summary?.pending_expenses ?? 0, ""]);
   expenseRows.push(["Total Approved Operating Expenses", expenses.summary?.total_expenses ?? 0, ""]);
   addTable(sheet, 19, 2, ["Category / Procurement", "Amount (RWF)", "Records"], expenseRows, {
     moneyCols: [1],
@@ -532,7 +534,7 @@ function addActivitySheet(workbook: ExcelJS.Workbook, report: Row, logoImageId: 
     addTransaction(item.received_date, [
       "REPAIR", item.repair_reference || "Repair job", item.service_type || "Motorcycle repair", "—",
       Number(item.total_charge) || 0, String(item.status || "UNKNOWN").replaceAll("_", " "),
-      `Lab ${amountText(item.labour_charge)} · Parts ${amountText(item.parts_charge)}${completed}`,
+      `Recorded job value—not payment · Lab ${amountText(item.labour_charge)} · Parts ${amountText(item.parts_charge)}${completed}`,
     ]);
   }
   for (const item of report.expenses?.transactions || []) {
@@ -540,7 +542,7 @@ function addActivitySheet(workbook: ExcelJS.Workbook, report: Row, logoImageId: 
       "EXPENSE", item.reference || "Expense", [item.category, item.description].filter(Boolean).join(" · ") || "Expense",
       "—", Number(item.amount) || 0,
       [item.status, item.payment_method].filter(Boolean).map((value: string) => value.replaceAll("_", " ")).join(" · ") || "—",
-      "Recorded operating expense",
+      `Expense date ${item.date} · Recorded ${item.recorded_at ? dateTimeLabel(item.recorded_at) : "timestamp unavailable"}`,
     ]);
   }
   for (const item of report.purchases || []) {

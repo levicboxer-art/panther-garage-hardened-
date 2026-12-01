@@ -22,6 +22,31 @@
 - `lib/bi-analytics.ts`, `lib/business-report.ts`, report UI/export modules: explicit above-list summary and item detail.
 - `supabase/migrations/` and `supabase/schema.sql`: additive production migration and consolidated schema mirror.
 
+## Approved follow-on scope (2026-11-30)
+
+### Product behavior
+
+1. **Garage expenses and monthly net profit.** Provide a dedicated expense workspace accessible to staff and Boss without exposing supplier/purchasing records. Expense entries include amount, incurred date, category, description/comments, and a system-recorded timestamp. Staff can submit entries but cannot edit them; only Boss can edit, and each edit is recorded with before/after values and actor/time. Keep the existing Boss approval flow: employee submissions remain pending until reviewed, and only approved expenses enter profit totals; pending/rejected amounts must be visibly distinguished. Compute the monthly result as cost-based gross profit less approved operating expenses; show above-list premiums separately and never add them to gross profit as a second profit component. Preserve the report's existing incomplete-cost guard and clarify that supplier inventory purchases are not operating expenses and workshop job values are not payment receipts.
+2. **Strict safe product deletion.** An active Boss may physically delete a product only when no row in any FK-referencing table points to it. The database function must not null historical product links, delete inventory batches, or cascade away records. If any invoice/repair/purchase/stock-movement/import/reconciliation or other history exists, reject the delete with a stable, useful explanation and preserve every record. Map the expected block to a clear conflict response in the API/UI.
+3. **Unified Sales and workshop operations.** Keep checkout and repair-job intake/status tracking within the Sales workspace using a clear, compact selection between point-of-sale and workshop work; preserve the current invoice, customer, motorcycle, issue, parts, labor-fee, stock deduction, status, and history behavior. The optional checkout service remains distinct from a repair intake; do not fabricate a repair-job payment or link unrelated invoice/job records.
+4. **Boss-managed mechanics and performance.** Allow the Boss to designate active employee accounts as mechanics in the Boss-only employee list. Staff can select only active designated mechanics for new repair jobs and optional invoice service. Show daily and monthly mechanic rankings using completed repair-job count and recorded labor fees, assigning jobs to their recorded completion date. Label labor fees as job values/earned charges rather than payments collected; retain historic job assignments and exclude cancelled or incomplete jobs.
+
+### Implementation and architecture
+
+- Reuse `garage_expenses` and its approval process. Add a role-safe expense endpoint/workspace: Boss sees the full register; staff only sees their own submissions. Use the existing database-generated `created_at` as the recorded timestamp, add a Boss-only audited edit RPC, and keep status/reviewer fields outside the edit payload.
+- Update the authoritative business-report calculation, KPI cards and PDF/Excel/CSV details to expose the approved-expense sum and explicit net-profit formula. Include both expense date and recorded date in transaction detail. Keep `total_above_list_premiums` informational and separate.
+- Replace the current force-delete RPC with a catalog-driven complete foreign-key reference scan that blocks on any reference and safely handles composite FKs. Keep the row lock, Boss check and authenticated-only grant. Do not attempt to clean or unlink child rows.
+- Add an `is_mechanic` designation to profiles; constrain new repair assignments to active designated mechanics at both API and database layers; expose mechanic options to staff. Add a Boss-only security-definer aggregate for daily/monthly completion counts and labor fee totals in the Africa/Kigali business timezone.
+- Keep the existing visual style and arrange forms and registers as distinct, responsive operational sections. Make pending approval, recorded-vs-expense date, net profit formula, and non-payment workshop values explicit in the interface.
+
+### Project structure additions/updates
+
+- `app/api/expenses/route.ts`, `components/ExpensesWorkspace.tsx`: role-safe expense entry, staff-owned submission view and Boss register/edit controls.
+- `app/api/mechanics/route.ts`, `app/api/repair-mechanic-performance/route.ts`: active mechanic options and Boss-protected daily/monthly ranking query.
+- `components/DashboardClient.tsx`, `components/SalesWorkspace.tsx`, `components/WorkshopWorkspace.tsx`, `lib/rbac.ts`, `app/api/employees/route.ts`: expense navigation, combined Sales/workshop surfaces, mechanic designation and assignment.
+- `lib/business-report.ts`, `components/ReportsWorkspace.tsx`, report export/workbook modules: approved-expense-based net profit, disclosed formulas and recorded-time detail.
+- New additive Supabase migration and `supabase/schema.sql` mirror: mechanic designation/assignment validation, protected product-delete RPC, audited expense edits and mechanic aggregate RPC.
+
 ## Design
 
 Reuse the existing Panther Legacy Garage charcoal-and-lime workshop dashboard visual language: compact cards, clear labels, restrained accents, accessible inline validation, visible status badges, and direct action wording. Keep the new review and recovery surfaces operational rather than decorative. Separate cash/stock variances from sales-price premiums, and visually distinguish recorded data from user-entered closeout counts.

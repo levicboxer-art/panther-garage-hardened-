@@ -11,12 +11,15 @@ async function staff(){
 }
 export async function GET(){
   const s=await staff(); if(s.response)return s.response;
-  const [{data:jobs,error},{data:employees}] = await Promise.all([
-    s.supabase.from("repair_jobs").select("id,job_number,customer_id,motorcycle_make,motorcycle_model,registration_number,reported_issue,diagnosis,status,labour_fee,parts_total,total_cost,received_at,completed_at,collected_at,customers(full_name,phone),repair_parts(product_name,sku,quantity,unit_price,line_total),repair_status_history(old_status,new_status,note,created_at),assigned:profiles!repair_jobs_assigned_to_fkey(full_name)").order("received_at",{ascending:false}).limit(200),
-    s.supabase.from("profiles").select("id,full_name,role").eq("active",true).order("full_name")
+  const [{data:jobs,error},{data:mechanics,error:mechanicError}] = await Promise.all([
+    s.supabase.from("repair_jobs").select("id,job_number,customer_id,assigned_to,motorcycle_make,motorcycle_model,registration_number,reported_issue,diagnosis,status,labour_fee,parts_total,total_cost,received_at,completed_at,collected_at,customers(full_name,phone),repair_parts(product_name,sku,quantity,unit_price,line_total),repair_status_history(old_status,new_status,note,created_at)").order("received_at",{ascending:false}).limit(200),
+    s.supabase.rpc("list_active_mechanics")
   ]);
+  if(mechanicError)return NextResponse.json({error:"Could not load active mechanics."},{status:503});
   if(error)return NextResponse.json({error:error.message},{status:400});
-  return NextResponse.json({jobs:jobs||[],employees:employees||[]});
+  const names=new Map((mechanics||[]).map((m:any)=>[m.id,m.full_name]));
+  const enriched=(jobs||[]).map((job:any)=>({...job,assigned:job.assigned_to&&names.has(job.assigned_to)?{full_name:names.get(job.assigned_to)}:null}));
+  return NextResponse.json({jobs:enriched,mechanics:mechanics||[]});
 }
 export async function POST(req:Request){
   const s=await staff(); if(s.response)return s.response;

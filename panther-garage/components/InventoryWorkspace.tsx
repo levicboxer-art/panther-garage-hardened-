@@ -738,9 +738,9 @@ export default function InventoryWorkspace({
             </div>
 
             <p className="rounded-lg border border-white/[.08] p-3 text-xs leading-5 muted">
-              This permanently removes the product and its inventory batches. Existing sales,
-              repairs, orders, imports, and stock-movement history are preserved; only their link to
-              this product is cleared. This action cannot be undone.
+              Only a product with no records referencing it can be removed. Products linked to any
+              history or inventory batches must remain; no history or links are altered. This action
+              cannot be undone.
             </p>
 
             {removeError && (

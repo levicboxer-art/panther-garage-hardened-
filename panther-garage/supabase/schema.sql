@@ -2579,3 +2579,324 @@ grant execute on function public.create_pos_sale_v2(uuid,jsonb,text,numeric,nume
 comment on column public.sale_items.catalog_unit_price is 'Listed product selling price captured at checkout; NULL means historical baseline is unknown or line has no catalog item.';
 comment on column public.staff_shifts.closure_kind is 'Employee sign-out or supervisor recovery; supervisor closure time is not a verified employee departure time.';
 comment on table public.daily_reconciliation_refunds is 'Boss-declared closeout refund notes; these are not payment reversals and do not void invoices or return stock.';
+
+
+-- Consolidated additive migration: safe product deletion guard (2026-11-30 15:11:18).
+-- Restore safe product deletion after the unsafe force-delete migration.
+-- A product can be deleted only when no row in any referencing table exists.
+-- This is catalog-driven so new and historical FK relationships are covered,
+-- including inventory_batches and composite foreign keys.
+create or replace function public.delete_product_if_unreferenced(p_product_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+  v_reference record;
+  v_references text[] := array[]::text[];
+  v_has_reference boolean;
+begin
+  if auth.uid() is null then
+    raise exception using errcode = '42501', message = 'Authentication required.';
+  end if;
+  if not exists (
+    select 1
+    from public.profiles profile
+    where profile.id = auth.uid()
+      and profile.active = true
+      and profile.role = 'BOSS'
+  ) then
+    raise exception using errcode = '42501', message = 'Only an active BOSS can remove products.';
+  end if;
+  -- A row lock conflicts with FK key-share checks, preventing a concurrent
+  -- child insert from appearing after the reference scan but before deletion.
+  perform 1
+  from public.products product
+  where product.id = p_product_id
+  for update;
+  if not found then
+    raise exception using errcode = 'P0002', message = 'Product not found.';
+  end if;
+  -- Scan every FK referencing products.id. Match the complete FK tuple,
+  -- including composite keys, and block CASCADE/SET NULL relationships too.
+  for v_reference in
+    select
+      child_ns.nspname as child_schema,
+      child_table.relname as child_table,
+      pg_catalog.string_agg(
+        pg_catalog.format('child_row.%I = product_row.%I', child_column.attname, parent_column.attname),
+        ' AND ' order by parent_key.key_position
+      ) as key_match
+    from pg_catalog.pg_constraint fk
+    join pg_catalog.pg_class child_table
+      on child_table.oid = fk.conrelid
+    join pg_catalog.pg_namespace child_ns
+      on child_ns.oid = child_table.relnamespace
+    join lateral pg_catalog.unnest(fk.confkey) with ordinality as parent_key(attnum, key_position)
+      on true
+    join pg_catalog.pg_attribute child_column
+      on child_column.attrelid = fk.conrelid
+     and child_column.attnum = fk.conkey[parent_key.key_position::integer]
+    join pg_catalog.pg_attribute parent_column
+      on parent_column.attrelid = fk.confrelid
+     and parent_column.attnum = parent_key.attnum
+    where fk.contype = 'f'
+      and fk.confrelid = 'public.products'::regclass
+      and pg_catalog.cardinality(fk.conkey) = pg_catalog.cardinality(fk.confkey)
+      and parent_column.attname = 'id'
+    group by fk.oid, child_ns.nspname, child_table.relname
+  loop
+    execute pg_catalog.format(
+      'select exists (select 1 from %I.%I as child_row ' ||
+      'join public.products as product_row on %s where product_row.id = $1)',
+      v_reference.child_schema,
+      v_reference.child_table,
+      v_reference.key_match
+    ) into v_has_reference using p_product_id;
+    if v_has_reference then
+      v_references := pg_catalog.array_append(
+        v_references,
+        pg_catalog.format('%I.%I', v_reference.child_schema, v_reference.child_table)
+      );
+    end if;
+  end loop;
+  if pg_catalog.cardinality(v_references) > 0 then
+    raise exception using
+      errcode = 'P0001',
+      message = 'Product is referenced by existing records and cannot be deleted.',
+      detail = 'Referenced by: ' || pg_catalog.array_to_string(v_references, ', ');
+  end if;
+  delete from public.products where id = p_product_id;
+  if not found then
+    raise exception using errcode = 'P0002', message = 'Product not found.';
+  end if;
+  return pg_catalog.jsonb_build_object('deleted', true, 'product_id', p_product_id);
+end;
+$function$;
+revoke all on function public.delete_product_if_unreferenced(uuid) from public, anon;
+grant execute on function public.delete_product_if_unreferenced(uuid) to authenticated;
+
+
+-- Consolidated additive migration: mechanic roster and repair performance (2026-11-30 15:20:00).
+-- Mechanic designation, repair assignment guard, and Boss-only performance aggregate.
+alter table public.profiles
+  add column if not exists is_mechanic boolean not null default false;
+
+create or replace function public.guard_repair_mechanic_assignment()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  -- Do not revalidate legacy assignments during unrelated updates (e.g. status changes).
+  if tg_op = 'UPDATE' and new.assigned_to is not distinct from old.assigned_to then
+    return new;
+  end if;
+  if new.assigned_to is not null and not exists (
+    select 1 from public.profiles p
+    where p.id = new.assigned_to and p.active = true and p.is_mechanic = true
+  ) then
+    raise exception 'Assigned employee must be an active designated mechanic';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists repair_jobs_mechanic_assignment_guard on public.repair_jobs;
+create trigger repair_jobs_mechanic_assignment_guard
+before insert or update of assigned_to on public.repair_jobs
+for each row execute function public.guard_repair_mechanic_assignment();
+
+-- Expose only the fields needed for mechanic selectors; ordinary staff profile
+-- reads are intentionally limited to each employee's own profile.
+create or replace function public.list_active_mechanics()
+returns table(id uuid, full_name text)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  if not public.is_pgms_staff() then raise exception 'Staff access required'; end if;
+  return query
+  select p.id, p.full_name
+  from public.profiles p
+  where p.active = true and p.is_mechanic = true
+  order by p.full_name;
+end;
+$$;
+revoke all on function public.list_active_mechanics() from public;
+grant execute on function public.list_active_mechanics() to authenticated;
+
+create or replace function public.guard_service_sale_mechanic()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_mechanic_name text;
+begin
+  if coalesce(new.service_performed, false) then
+    v_mechanic_name := nullif(trim(new.mechanic_name), '');
+    if v_mechanic_name is null or not exists (
+      select 1 from public.profiles p
+      where p.full_name = v_mechanic_name and p.active = true and p.is_mechanic = true
+    ) then
+      raise exception 'Service mechanic must be selected from the active designated mechanic roster';
+    end if;
+    new.mechanic_name := v_mechanic_name;
+  else
+    new.mechanic_name := null;
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists sales_mechanic_roster_guard on public.sales;
+create trigger sales_mechanic_roster_guard
+before insert or update of service_performed, mechanic_name on public.sales
+for each row execute function public.guard_service_sale_mechanic();
+
+create or replace function public.mechanic_repair_performance(
+  p_period_type text,
+  p_period_start date
+)
+returns table(
+  mechanic_id uuid,
+  mechanic_name text,
+  completed_job_count bigint,
+  recorded_labour_fee numeric
+)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_start timestamptz;
+  v_end timestamptz;
+begin
+  if not public.is_pgms_boss() then raise exception 'Boss access required'; end if;
+  if p_period_type not in ('day', 'month') or p_period_start is null then
+    raise exception 'Invalid performance period';
+  end if;
+  if p_period_type = 'day' then
+    v_start := (p_period_start::timestamp at time zone 'Africa/Kigali');
+    v_end := ((p_period_start + 1)::timestamp at time zone 'Africa/Kigali');
+  else
+    v_start := (date_trunc('month', p_period_start::timestamp) at time zone 'Africa/Kigali');
+    v_end := ((date_trunc('month', p_period_start::timestamp) + interval '1 month') at time zone 'Africa/Kigali');
+  end if;
+  return query
+  select p.id, p.full_name,
+    count(r.id)::bigint,
+    coalesce(sum(r.labour_fee), 0)::numeric
+  from public.profiles p
+  left join public.repair_jobs r
+    on r.assigned_to = p.id
+    and r.status in ('READY', 'COLLECTED')
+    and r.completed_at >= v_start
+    and r.completed_at < v_end
+  where p.active = true and p.is_mechanic = true
+  group by p.id, p.full_name
+  order by count(r.id) desc, coalesce(sum(r.labour_fee), 0) desc, p.full_name asc;
+end;
+$$;
+revoke all on function public.mechanic_repair_performance(text, date) from public;
+grant execute on function public.mechanic_repair_performance(text, date) to authenticated;
+
+
+-- Consolidated additive migration: expense edit audit (2026-11-30 15:30:00).
+drop policy if exists "staff insert expenses" on public.garage_expenses;
+create policy "staff insert own expenses" on public.garage_expenses for insert to authenticated
+  with check (
+    public.is_pgms_staff()
+    and recorded_by = (select auth.uid())
+    and (
+      (public.is_pgms_boss() and status='APPROVED' and approved_by=(select auth.uid()) and approved_at is not null)
+      or (not public.is_pgms_boss() and status='PENDING' and approved_by is null and approved_at is null)
+    )
+  );
+
+create table if not exists public.garage_expense_edit_audit (
+  id uuid primary key default gen_random_uuid(),
+  expense_id uuid not null references public.garage_expenses(id),
+  actor_id uuid not null references public.profiles(id),
+  before_data jsonb not null,
+  after_data jsonb not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists garage_expense_edit_audit_expense_idx
+  on public.garage_expense_edit_audit(expense_id, created_at desc);
+alter table public.garage_expense_edit_audit enable row level security;
+drop policy if exists "boss reads expense edit audit" on public.garage_expense_edit_audit;
+create policy "boss reads expense edit audit" on public.garage_expense_edit_audit
+  for select to authenticated using (public.is_pgms_boss());
+grant select on public.garage_expense_edit_audit to authenticated;
+revoke insert, update, delete on public.garage_expense_edit_audit from anon, authenticated;
+
+create or replace function public.guard_garage_expense_recorded_timestamp()
+returns trigger language plpgsql set search_path = '' as $$
+begin
+  if tg_op = 'INSERT' then
+    new.created_at := clock_timestamp();
+  else
+    new.created_at := old.created_at;
+  end if;
+  return new;
+end; $$;
+drop trigger if exists garage_expenses_recorded_timestamp_guard on public.garage_expenses;
+create trigger garage_expenses_recorded_timestamp_guard
+  before insert or update of created_at on public.garage_expenses
+  for each row execute function public.guard_garage_expense_recorded_timestamp();
+
+create or replace function public.prevent_expense_edit_audit_mutation()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  raise exception 'Expense edit history is immutable';
+end; $$;
+drop trigger if exists garage_expense_edit_audit_immutable on public.garage_expense_edit_audit;
+create trigger garage_expense_edit_audit_immutable
+  before update or delete on public.garage_expense_edit_audit
+  for each row execute function public.prevent_expense_edit_audit_mutation();
+
+create or replace function public.edit_garage_expense(
+  p_expense_id uuid,
+  p_amount numeric,
+  p_expense_date date,
+  p_category text,
+  p_description text,
+  p_payment_method text,
+  p_reference text default null
+) returns void language plpgsql security definer set search_path = '' as $$
+declare
+  v_before jsonb;
+  v_after jsonb;
+begin
+  if not public.is_pgms_boss() then raise exception 'Only active BOSS users can edit expenses'; end if;
+  if p_amount is null or p_amount <= 0 or p_amount > 100000000 then raise exception 'Invalid positive expense amount'; end if;
+  if p_expense_date is null then raise exception 'Expense date is required'; end if;
+  if nullif(trim(p_category), '') is null or char_length(trim(p_category)) > 100 then raise exception 'Invalid expense category'; end if;
+  if nullif(trim(p_description), '') is null or char_length(trim(p_description)) > 1000 then raise exception 'Invalid expense description'; end if;
+  if p_payment_method not in ('CASH','MOBILE_MONEY','BANK_TRANSFER','CARD') then raise exception 'Invalid expense payment method'; end if;
+  if p_reference is not null and char_length(trim(p_reference)) > 200 then raise exception 'Expense reference is too long'; end if;
+
+  select jsonb_build_object('amount', amount, 'expense_date', expense_date, 'category', category,
+    'description', description, 'payment_method', payment_method, 'reference', reference)
+    into v_before from public.garage_expenses where id = p_expense_id for update;
+  if not found then raise exception 'Expense not found'; end if;
+  update public.garage_expenses set amount=p_amount, expense_date=p_expense_date,
+    category=trim(p_category), description=trim(p_description), payment_method=p_payment_method,
+    reference=nullif(trim(p_reference), '') where id=p_expense_id;
+  select jsonb_build_object('amount', amount, 'expense_date', expense_date, 'category', category,
+    'description', description, 'payment_method', payment_method, 'reference', reference)
+    into v_after from public.garage_expenses where id=p_expense_id;
+  insert into public.garage_expense_edit_audit(expense_id, actor_id, before_data, after_data)
+    values(p_expense_id, auth.uid(), v_before, v_after);
+  insert into public.audit_logs(actor_id, action, entity_type, entity_id, before_data, after_data)
+    values(auth.uid(), 'EXPENSE_EDITED', 'garage_expense', p_expense_id, v_before, v_after);
+end; $$;
+revoke all on function public.edit_garage_expense(uuid,numeric,date,text,text,text,text) from public;
+grant execute on function public.edit_garage_expense(uuid,numeric,date,text,text,text,text) to authenticated;

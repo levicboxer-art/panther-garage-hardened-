@@ -6,6 +6,7 @@ import WorkshopWorkspace from "@/components/WorkshopWorkspace";
 
 type Product = { id: string; name: string; sku: string; stock: number; selling_price: number; active: boolean };
 type Customer = { id: string; full_name: string; phone: string | null; email: string | null; motorcycle_details: string | null };
+type Mechanic = { id: string; full_name: string };
 type CartLine = {
   id: string;
   item_type: "STOCK" | "USED_NONSTOCK";
@@ -33,6 +34,7 @@ export default function SalesWorkspace({
   onAssistantProductHandled?: () => void;
 }) {
   const [customers, setCustomers] = useState<Customer[]>([]);
+  const [mechanics, setMechanics] = useState<Mechanic[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -50,7 +52,7 @@ export default function SalesWorkspace({
   const [usedCost, setUsedCost] = useState("");
   const [servicePerformed, setServicePerformed] = useState(false);
   const [serviceFee, setServiceFee] = useState("0");
-  const [mechanicName, setMechanicName] = useState("");
+  const [mechanicId, setMechanicId] = useState("");
   const [registrationNumber, setRegistrationNumber] = useState("");
   const [serviceNotes, setServiceNotes] = useState("");
   const [payment, setPayment] = useState("CASH");
@@ -72,6 +74,9 @@ export default function SalesWorkspace({
       const customerJson = await customerResponse.json();
       if (customerResponse.ok) setCustomers(customerJson.customers || []);
       else setError(customerJson.error || "Could not load customers");
+      const mechanicResponse = await fetch("/api/mechanics", { cache: "no-store" });
+      const mechanicJson = await mechanicResponse.json();
+      if (mechanicResponse.ok) setMechanics(mechanicJson.mechanics || []);
     } catch {
       setError("Could not load customers");
     } finally {
@@ -156,13 +161,13 @@ export default function SalesWorkspace({
         payment_method: payment,
         amount_paid: received,
         discount: Number(discount || 0),
-        service: { performed: servicePerformed, fee, mechanic_name: servicePerformed ? mechanicName.trim() : "", registration_number: servicePerformed ? registrationNumber.trim() : "", notes: servicePerformed ? serviceNotes.trim() : "" },
+        service: { performed: servicePerformed, fee, mechanic_id: servicePerformed ? mechanicId : "", registration_number: servicePerformed ? registrationNumber.trim() : "", notes: servicePerformed ? serviceNotes.trim() : "" },
       }),
     });
     const json = await response.json(); setSaving(false);
     if (!response.ok) { setError(json.error || "Sale could not be completed"); return; }
     await onProductsChanged?.();
-    setCart([]); setPaid(""); setDiscount("0"); setServicePerformed(false); setServiceFee("0"); setMechanicName(""); setRegistrationNumber(""); setServiceNotes("");
+    setCart([]); setPaid(""); setDiscount("0"); setServicePerformed(false); setServiceFee("0"); setMechanicId(""); setRegistrationNumber(""); setServiceNotes("");
     setNotice(`Sale ${json.sale.invoice_number} completed. Stock updated. Find it in Recent invoices.`); await load();
   }
 
@@ -227,7 +232,7 @@ export default function SalesWorkspace({
           <label className="flex items-start gap-3 rounded-xl border border-line p-4 text-sm"><input type="checkbox" checked={servicePerformed} onChange={(event) => setServicePerformed(event.target.checked)}/><span><b>Repair / maintenance service included</b><span className="muted mt-1 block text-xs">Leave unchecked or enter a zero fee when no service was performed.</span></span></label>
           {servicePerformed && <div className="grid gap-3 rounded-xl border border-lime/20 bg-lime/[.03] p-4 sm:grid-cols-2">
             <label className="block text-xs muted">Repair / maintenance fee (RWF)<input className="field mt-1" type="number" min="0" step="1" value={serviceFee} onChange={(event) => setServiceFee(event.target.value)}/></label>
-            <label className="block text-xs muted">Mechanic name<input className="field mt-1" required maxLength={120} value={mechanicName} onChange={(event) => setMechanicName(event.target.value)} placeholder="Who performed the work?"/></label>
+            <label className="block text-xs muted">Mechanic<select className="field mt-1" value={mechanicId} onChange={(event) => setMechanicId(event.target.value)}><option value="">Choose a mechanic</option>{mechanics.map((mechanic) => <option key={mechanic.id} value={mechanic.id}>{mechanic.full_name}</option>)}</select></label>
             <label className="block text-xs muted">Motorcycle plate / registration<input className="field mt-1" required maxLength={32} value={registrationNumber} onChange={(event) => setRegistrationNumber(event.target.value)} placeholder="e.g. RA…"/></label>
             <label className="block text-xs muted">Service note (optional)<input className="field mt-1" maxLength={240} value={serviceNotes} onChange={(event) => setServiceNotes(event.target.value)} placeholder="Brief work performed"/></label>
           </div>}
@@ -239,7 +244,7 @@ export default function SalesWorkspace({
           <label className="block text-xs muted">Amount received (RWF)<input className="field mt-1" type="number" min="0" step="1" required value={paid} onChange={(event) => setPaid(event.target.value)} placeholder={payment === "CREDIT" ? "Enter amount received" : "Enter full amount"}/></label>
           {aboveListPremium > 0 && <div className="rounded-lg border border-lime/40 bg-lime/10 p-3 text-sm"><div className="flex justify-between"><span className="muted">Above-list premium · before invoice discount</span><b className="lime">{money(aboveListPremium)}</b></div><p className="muted mt-1 text-[11px]">This is the amount sold above catalog prices, not gross profit. Enter each agreed sale price on its item line.</p></div>}
           <p className="muted text-xs">Non-credit payment must equal the invoice total. Credit supports a remaining balance. Inventory items are deducted with FIFO costing in the same database transaction; used items never change stock.</p>
-          <button disabled={saving || !cart.length || total < 0 || (servicePerformed && (!mechanicName.trim() || !registrationNumber.trim()))} className="btn btn-primary w-full">{saving ? "Processing…" : "Complete sale & issue invoice"}</button>
+          <button disabled={saving || !cart.length || total < 0 || (servicePerformed && (!registrationNumber.trim() || !mechanicId))} className="btn btn-primary w-full">{saving ? "Processing…" : "Complete sale & issue invoice"}</button>
           <div className="muted text-[11px]">The invoice records the logged-in employee, sale date, line items and any included service details.</div>
         </form>
       </div>}
