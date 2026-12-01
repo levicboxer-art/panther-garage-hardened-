@@ -20,6 +20,7 @@ export type Role = "BOSS" | "EMPLOYEE";
 /** Modules that require the owner role. Everything else is staff-accessible. */
 export const BOSS_MODULES: ReadonlySet<string> = new Set([
   "Employees",
+  "Mechanics",
   "Import",
   "Catalogue review",
   "Purchases",

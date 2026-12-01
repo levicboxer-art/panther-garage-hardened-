@@ -52,6 +52,7 @@ import {
   ShieldAlert,
   MessageCircle,
   Wallet,
+  Wrench,
 } from "lucide-react";
 
 type Product = {
@@ -133,6 +134,7 @@ const nav = [
   ["Bookings", Clock3],
   ["Online Orders", ShoppingCart],
   ["Employees", Users],
+  ["Mechanics", Wrench],
   ["Purchases", Truck],
   ["Restocking", TrendingUp],
   ["Reports", FileBarChart],
@@ -695,9 +697,10 @@ export default function DashboardClient({ profile, initialProducts }: Props) {
                 )}
               </div>
               </div>
-              <MechanicRoster />
             </div>
           )}
+
+          {tab === "Mechanics" && profile.role === "BOSS" ? <MechanicRoster /> : null}
 
           {tab === "Sales" || tab === "Customers" ? (
             <SalesWorkspace
@@ -728,6 +731,7 @@ export default function DashboardClient({ profile, initialProducts }: Props) {
               "Import",
               "Catalogue review",
               "Employees",
+              "Mechanics",
               "Sales",
               "Expenses",
               "Recent invoices",
