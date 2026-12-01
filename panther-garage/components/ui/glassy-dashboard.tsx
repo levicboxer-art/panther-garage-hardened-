@@ -56,6 +56,14 @@ type ReportSummary = {
   } | null;
 };
 
+type MonthlyBusinessFinance = {
+  gross_profit: number | null;
+  operating_expenses: number;
+  pending_operating_expenses: number;
+  net_profit: number | null;
+  result_status: string;
+};
+
 type Props = {
   role: Role;
   theme: Theme;
@@ -87,6 +95,17 @@ function dateKey(date: Date) {
   return `${year}-${month}-${day}`;
 }
 
+function kigaliDateKey() {
+  const parts = new Intl.DateTimeFormat("en", {
+    timeZone: "Africa/Kigali",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const part = (type: string) => parts.find((value) => value.type === type)?.value || "";
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
 function displayDate(value: string) {
   const date = new Date(`${value}T00:00:00`);
   return Number.isNaN(date.getTime())
@@ -105,6 +124,9 @@ export default function GlassyDashboard({
   const rootRef = useRef<HTMLDivElement>(null);
   const requestId = useRef(0);
   const [report, setReport] = useState<ReportSummary | null>(null);
+  const [monthlyFinance, setMonthlyFinance] = useState<MonthlyBusinessFinance | null>(null);
+  const [monthlyFinanceLoading, setMonthlyFinanceLoading] = useState(false);
+  const [monthlyFinanceError, setMonthlyFinanceError] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -112,16 +134,32 @@ export default function GlassyDashboard({
     const id = ++requestId.current;
     setLoading(true);
     setError("");
+    setMonthlyFinance(null);
+    setMonthlyFinanceError("");
+    setMonthlyFinanceLoading(role === "BOSS");
 
     const today = new Date();
     const from = new Date(today);
     from.setDate(from.getDate() - 29);
+    const kigaliToday = kigaliDateKey();
+    const monthFrom = `${kigaliToday.slice(0, 7)}-01`;
 
     try {
-      const response = await fetch(
-        `/api/reports?from=${dateKey(from)}&to=${dateKey(today)}`,
-        { cache: "no-store" },
-      );
+      const [response, monthlyResponse] = await Promise.all([
+        fetch(`/api/reports?from=${dateKey(from)}&to=${dateKey(today)}`, { cache: "no-store" }).catch(() => null),
+        role === "BOSS"
+          ? fetch(`/api/business-reports?from=${monthFrom}&to=${kigaliToday}&category=financial`, { cache: "no-store" }).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      if (role === "BOSS") {
+        const monthlyBody = monthlyResponse ? await monthlyResponse.json().catch(() => ({})) : {};
+        if (monthlyResponse?.ok && monthlyBody.financial && typeof monthlyBody.financial === "object") {
+          if (id === requestId.current) setMonthlyFinance(monthlyBody.financial as MonthlyBusinessFinance);
+        } else if (id === requestId.current) {
+          setMonthlyFinanceError(monthlyBody.error || "Monthly profit is temporarily unavailable. Open Reports to retry.");
+        }
+      }
+      if (!response) throw new Error("Live dashboard figures are temporarily unavailable.");
       const body = await response.json().catch(() => ({}));
       if (!response.ok) {
         throw new Error(body.error || "Live dashboard figures are temporarily unavailable.");
@@ -136,9 +174,12 @@ export default function GlassyDashboard({
         setError(cause instanceof Error ? cause.message : "Could not load dashboard figures.");
       }
     } finally {
-      if (id === requestId.current) setLoading(false);
+      if (id === requestId.current) {
+        setLoading(false);
+        setMonthlyFinanceLoading(false);
+      }
     }
-  }, []);
+  }, [role]);
 
   useEffect(() => {
     void loadReport();
@@ -395,6 +436,31 @@ export default function GlassyDashboard({
               </div>
               <span className={styles.financeDetail}>Expense records dated in this period.</span>
             </article>
+          </div>
+
+          <div className={styles.netProfitSummary} aria-live="polite" aria-busy={monthlyFinanceLoading}>
+            <div className={styles.netProfitCopy}>
+              <p className={styles.panelEyebrow}>MONTH TO DATE · OWNER</p>
+              <h4>Net profit</h4>
+              <p className={styles.financeDetail}>
+                Cost-based gross profit minus approved operating expenses. Pending expenses are excluded; above-list premiums are not added a second time.
+              </p>
+            </div>
+            <div className={styles.netProfitResult}>
+              <strong className={styles.financeValue}>
+                {monthlyFinanceLoading ? "…" : typeof monthlyFinance?.net_profit === "number" ? money(monthlyFinance.net_profit) : "Not available"}
+              </strong>
+              <span className={styles.financeDetail}>
+                {monthlyFinanceLoading
+                  ? "Calculating from this month’s recorded transactions…"
+                  : typeof monthlyFinance?.net_profit === "number"
+                    ? `Gross profit ${money(monthlyFinance.gross_profit || 0)} − approved expenses ${money(monthlyFinance.operating_expenses)} · pending ${money(monthlyFinance.pending_operating_expenses)} excluded`
+                    : monthlyFinanceError || "Cost records are incomplete; this result is not shown as zero."}
+              </span>
+            </div>
+            <button type="button" className={styles.textAction} onClick={() => onNavigate("Reports")}>
+              Review report <ArrowRight size={14} />
+            </button>
           </div>
         </section>
       )}

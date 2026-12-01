@@ -464,6 +464,12 @@
 .financeDetail { color: var(--gd-muted); font-size: 9px; line-height: 1.45; }
 .collectionTrack { height: 5px; overflow: hidden; border-radius: 999px; background: var(--gd-line); }
 .collectionTrack span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--gd-lime), var(--gd-blue)); transition: width .25s ease; }
+.netProfitSummary { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-top: 11px; border: 1px solid rgb(199 243 107 / 24%); border-radius: 15px; padding: 15px; background: linear-gradient(115deg, rgb(199 243 107 / 8%), var(--gd-raise) 48%); }
+.netProfitCopy { min-width: 180px; max-width: 310px; }
+.netProfitCopy h4 { margin: 2px 0 5px; color: var(--gd-ink); font-size: 16px; font-weight: 820; letter-spacing: -.03em; }
+.netProfitCopy p { margin: 0; }
+.netProfitResult { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 5px; }
+.netProfitResult .financeValue { color: var(--gd-lime); font-size: clamp(21px, 2.6vw, 30px); }
 
 @media (max-width: 1050px) {
   .financeGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -471,6 +477,11 @@
 
 @media (max-width: 720px) {
   .ownerFinance { padding: 16px; }
+}
+
+@media (max-width: 600px) {
+  .netProfitSummary { align-items: flex-start; flex-direction: column; }
+  .netProfitCopy { max-width: none; }
 }
 
 @media (max-width: 450px) {
