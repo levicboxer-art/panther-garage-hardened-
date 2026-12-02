@@ -27,19 +27,28 @@ export default function ExpensesWorkspace({ role }: { role: Role }) {
   const [form, setForm] = useState(blank);
   const [editing, setEditing] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (append = false, cursor: string | null = null) => {
+    if (append && !cursor) return;
     setError("");
+    if (append) setLoadingMore(true); else setLoading(true);
     try {
-      const response = await fetch("/api/expenses", { cache: "no-store" });
+      const url = append ? `/api/expenses?cursor=${encodeURIComponent(cursor!)}` : "/api/expenses";
+      const response = await fetch(url, { cache: "no-store" });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Unable to load expenses.");
-      setExpenses(result.expenses || []);
+      const rows = result.expenses || [];
+      setExpenses((current) => append ? [...current, ...rows] : rows);
+      setNextCursor(typeof result.next_cursor === "string" ? result.next_cursor : null);
+      setHasMore(Boolean(result.has_more && result.next_cursor));
     } catch (e) { setError(e instanceof Error ? e.message : "Unable to load expenses."); }
-    finally { setLoading(false); }
+    finally { setLoading(false); setLoadingMore(false); }
   }, []);
   useEffect(() => { void load(); }, [load]);
 
@@ -94,13 +103,14 @@ export default function ExpensesWorkspace({ role }: { role: Role }) {
         <p className="muted text-[11px]">{isBoss ? "Boss-submitted expenses are approved immediately." : "Your submission is pending Boss review. Submitted expenses cannot be edited by staff."}</p>
       </form>
       <div className="card overflow-hidden">
-        <div className="border-b border-line p-5"><h3 className="font-bold">{isBoss ? "All expenses" : "My expense submissions"}</h3><p className="muted mt-1 text-xs">{expenses.length} most recent {isBoss ? "register entries" : "submissions"} · expense date and recorded timestamp are shown separately.</p></div>
+        <div className="border-b border-line p-5"><h3 className="font-bold">{isBoss ? "All expenses" : "My expense submissions"}</h3><p className="muted mt-1 text-xs">{expenses.length} entries loaded{hasMore ? " · more available" : " · all matching entries loaded"} · expense date and recorded timestamp are shown separately.</p></div>
         {loading ? <p className="muted p-6 text-center"><Loader2 className="mr-2 inline h-4 w-4 animate-spin" />Loading expenses…</p> : !expenses.length ? <p className="muted p-6 text-sm">No expenses recorded yet.</p> : <div className="divide-y divide-line">{expenses.map((expense) => <article key={expense.id} className="p-4 md:p-5">
           <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><div className="font-semibold">{expense.description}</div><div className="mt-1 text-xs muted">{expense.category} · {expense.payment_method.replaceAll("_", " ")}{expense.reference ? ` · Ref ${expense.reference}` : ""}</div>{isBoss && <div className="mt-1 text-xs muted">Submitted by {expense.recorder?.full_name || "Staff"}</div>}</div><div className="text-right"><div className="font-bold lime">{money(Number(expense.amount))}</div><span className={`badge mt-1 ${expense.status === "PENDING" ? "badge-red" : ""}`}>{expense.status}</span></div></div>
           <div className="mt-3 grid gap-2 text-xs sm:grid-cols-2"><div className="rounded-lg border border-white/[.08] p-2"><span className="tag">Expense date</span><div className="mt-1 font-medium">{expense.expense_date}</div></div><div className="rounded-lg border border-white/[.08] p-2"><span className="tag">Recorded at</span><div className="mt-1 font-medium">{time(expense.created_at)}</div></div></div>
           {expense.status !== "PENDING" && expense.approved_at && <p className="muted mt-2 text-[11px]">Reviewed {time(expense.approved_at)}</p>}
           {isBoss && <div className="mt-3 flex flex-wrap gap-2"><button type="button" className="pill" onClick={() => edit(expense)} disabled={busy}><Pencil size={13} /> Edit details</button>{expense.status === "PENDING" && <><button type="button" className="pill" onClick={() => void review(expense, true)} disabled={busy}><CheckCircle2 size={13} /> Approve</button><button type="button" className="pill" onClick={() => void review(expense, false)} disabled={busy}><XCircle size={13} /> Reject</button></>}</div>}
         </article>)}</div>}
+        {!loading && hasMore && <div className="border-t border-line p-4 text-center"><button type="button" className="btn btn-ghost" onClick={() => void load(true, nextCursor)} disabled={loadingMore}>{loadingMore && <Loader2 className="h-4 w-4 animate-spin" />}{loadingMore ? "Loading…" : "Load 50 more expenses"}</button></div>}
       </div>
     </div>
   </section>;

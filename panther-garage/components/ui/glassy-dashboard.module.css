@@ -470,6 +470,23 @@
 .netProfitCopy p { margin: 0; }
 .netProfitResult { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 5px; }
 .netProfitResult .financeValue { color: var(--gd-lime); font-size: clamp(21px, 2.6vw, 30px); }
+.recentExpensePanel { overflow: hidden; margin-top: 11px; border: 1px solid var(--gd-line); border-radius: 15px; background: var(--gd-raise); }
+.recentExpenseHeader { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--gd-line); padding: 12px 14px; }
+.recentExpenseHeader .panelEyebrow { margin-bottom: 3px; }
+.recentExpenseHeader h4 { margin: 0; color: var(--gd-ink); font-size: 13px; font-weight: 800; }
+.recentExpenseList { display: grid; }
+.recentExpenseRow { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 14px; }
+.recentExpenseRow + .recentExpenseRow { border-top: 1px solid var(--gd-line); }
+.recentExpenseCopy { display: grid; min-width: 0; gap: 3px; }
+.recentExpenseCopy strong { overflow: hidden; color: var(--gd-ink); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.recentExpenseCopy span { color: var(--gd-muted); font-size: 9px; line-height: 1.4; }
+.recentExpenseAmount { display: grid; flex: none; justify-items: end; gap: 3px; }
+.recentExpenseAmount b { color: var(--gd-ink); font-size: 10px; font-variant-numeric: tabular-nums; }
+.recentExpenseAmount span { color: var(--gd-muted); font-size: 8px; font-weight: 800; letter-spacing: .06em; }
+.recentExpenseAmount span[data-status="PENDING"] { color: var(--gd-amber); }
+.recentExpenseAmount span[data-status="APPROVED"] { color: var(--gd-lime); }
+.recentExpenseAmount span[data-status="REJECTED"] { color: #f1a086; }
+.recentExpenseEmpty { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 0; padding: 14px; color: var(--gd-muted); font-size: 10px; }
 
 @media (max-width: 1050px) {
   .financeGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -482,6 +499,12 @@
 @media (max-width: 600px) {
   .netProfitSummary { align-items: flex-start; flex-direction: column; }
   .netProfitCopy { max-width: none; }
+}
+
+@media (max-width: 450px) {
+  .recentExpenseHeader { align-items: flex-start; flex-direction: column; }
+  .recentExpenseRow { align-items: flex-start; }
+  .recentExpenseCopy span { max-width: 250px; }
 }
 
 @media (max-width: 450px) {

@@ -7,6 +7,7 @@ import LanguageSwitcher from "@/components/LanguageSwitcher";
 import { canAccess } from "@/lib/rbac";
 import ThemeToggle, { type DashboardTheme } from "@/components/ThemeToggle";
 import SalesWorkspace from "@/components/SalesWorkspace";
+import WorkshopWorkspace from "@/components/WorkshopWorkspace";
 import ExpensesWorkspace from "@/components/ExpensesWorkspace";
 import MechanicRoster from "@/components/MechanicRoster";
 import RecentInvoicesWorkspace from "@/components/RecentInvoicesWorkspace";
@@ -128,6 +129,7 @@ const nav = [
   ["Import", FileUp],
   ["Catalogue review", Tags],
   ["Sales", ShoppingCart],
+  ["Repairs", Wrench],
   ["Expenses", Wallet],
   ["Recent invoices", ReceiptText],
   ["Customers", Users],
@@ -711,6 +713,7 @@ export default function DashboardClient({ profile, initialProducts }: Props) {
               onAssistantProductHandled={clearAssistantSelection}
             />
           ) : null}
+          {tab === "Repairs" ? <WorkshopWorkspace products={products} /> : null}
           {tab === "Expenses" ? <ExpensesWorkspace role={profile.role} /> : null}
           {tab === "Recent invoices" ? <RecentInvoicesWorkspace role={profile.role} /> : null}
           {tab === "Bookings" ? <BookingsWorkspace /> : null}
@@ -733,6 +736,7 @@ export default function DashboardClient({ profile, initialProducts }: Props) {
               "Employees",
               "Mechanics",
               "Sales",
+              "Repairs",
               "Expenses",
               "Recent invoices",
               "Customers",

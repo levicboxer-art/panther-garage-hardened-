@@ -64,6 +64,16 @@ type MonthlyBusinessFinance = {
   result_status: string;
 };
 
+type ExpenseActivity = {
+  id: string;
+  category: string;
+  description: string;
+  amount: number;
+  expense_date: string;
+  status: "PENDING" | "APPROVED" | "REJECTED";
+  created_at: string;
+};
+
 type Props = {
   role: Role;
   theme: Theme;
@@ -113,6 +123,13 @@ function displayDate(value: string) {
     : new Intl.DateTimeFormat("en-RW", { day: "numeric", month: "short" }).format(date);
 }
 
+function displayTimestamp(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? value
+    : new Intl.DateTimeFormat("en-RW", { dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Kigali" }).format(date);
+}
+
 export default function GlassyDashboard({
   role,
   theme,
@@ -127,6 +144,9 @@ export default function GlassyDashboard({
   const [monthlyFinance, setMonthlyFinance] = useState<MonthlyBusinessFinance | null>(null);
   const [monthlyFinanceLoading, setMonthlyFinanceLoading] = useState(false);
   const [monthlyFinanceError, setMonthlyFinanceError] = useState("");
+  const [recentExpenses, setRecentExpenses] = useState<ExpenseActivity[]>([]);
+  const [recentExpensesLoading, setRecentExpensesLoading] = useState(false);
+  const [recentExpensesError, setRecentExpensesError] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -137,6 +157,9 @@ export default function GlassyDashboard({
     setMonthlyFinance(null);
     setMonthlyFinanceError("");
     setMonthlyFinanceLoading(role === "BOSS");
+    setRecentExpenses([]);
+    setRecentExpensesError("");
+    setRecentExpensesLoading(role === "BOSS");
 
     const today = new Date();
     const from = new Date(today);
@@ -145,10 +168,13 @@ export default function GlassyDashboard({
     const monthFrom = `${kigaliToday.slice(0, 7)}-01`;
 
     try {
-      const [response, monthlyResponse] = await Promise.all([
+      const [response, monthlyResponse, expensesResponse] = await Promise.all([
         fetch(`/api/reports?from=${dateKey(from)}&to=${dateKey(today)}`, { cache: "no-store" }).catch(() => null),
         role === "BOSS"
           ? fetch(`/api/business-reports?from=${monthFrom}&to=${kigaliToday}&category=financial`, { cache: "no-store" }).catch(() => null)
+          : Promise.resolve(null),
+        role === "BOSS"
+          ? fetch("/api/expenses", { cache: "no-store" }).catch(() => null)
           : Promise.resolve(null),
       ]);
       if (role === "BOSS") {
@@ -157,6 +183,12 @@ export default function GlassyDashboard({
           if (id === requestId.current) setMonthlyFinance(monthlyBody.financial as MonthlyBusinessFinance);
         } else if (id === requestId.current) {
           setMonthlyFinanceError(monthlyBody.error || "Monthly profit is temporarily unavailable. Open Reports to retry.");
+        }
+        const expenseBody = expensesResponse ? await expensesResponse.json().catch(() => ({})) : {};
+        if (expensesResponse?.ok && Array.isArray(expenseBody.expenses)) {
+          if (id === requestId.current) setRecentExpenses(expenseBody.expenses.slice(0, 5) as ExpenseActivity[]);
+        } else if (id === requestId.current) {
+          setRecentExpensesError(expenseBody.error || "The expense register is temporarily unavailable.");
         }
       }
       if (!response) throw new Error("Live dashboard figures are temporarily unavailable.");
@@ -177,6 +209,7 @@ export default function GlassyDashboard({
       if (id === requestId.current) {
         setLoading(false);
         setMonthlyFinanceLoading(false);
+        setRecentExpensesLoading(false);
       }
     }
   }, [role]);
@@ -462,6 +495,45 @@ export default function GlassyDashboard({
               Review report <ArrowRight size={14} />
             </button>
           </div>
+
+          <section className={styles.recentExpensePanel} aria-labelledby="recent-expenses-title" aria-busy={recentExpensesLoading}>
+            <div className={styles.recentExpenseHeader}>
+              <div>
+                <p className={styles.panelEyebrow}>LATEST RECORDED ENTRIES</p>
+                <h4 id="recent-expenses-title">Expense register</h4>
+              </div>
+              <button type="button" className={styles.textAction} onClick={() => onNavigate("Expenses")}>
+                View all expenses <ArrowRight size={14} />
+              </button>
+            </div>
+            {recentExpensesLoading ? (
+              <p className={styles.recentExpenseEmpty}>Loading expense entries…</p>
+            ) : recentExpensesError ? (
+              <p className={styles.recentExpenseEmpty}>{recentExpensesError}</p>
+            ) : recentExpenses.length ? (
+              <div className={styles.recentExpenseList}>
+                {recentExpenses.map((expense) => (
+                  <article className={styles.recentExpenseRow} key={expense.id}>
+                    <div className={styles.recentExpenseCopy}>
+                      <strong>{expense.description}</strong>
+                      <span>{expense.category} · expense date {displayDate(expense.expense_date)} · recorded {displayTimestamp(expense.created_at)}</span>
+                    </div>
+                    <div className={styles.recentExpenseAmount}>
+                      <b>{money(Number(expense.amount))}</b>
+                      <span data-status={expense.status}>{expense.status}</span>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            ) : (
+              <div className={styles.recentExpenseEmpty}>
+                <span>No expenses have been recorded yet.</span>
+                <button type="button" className={styles.textAction} onClick={() => onNavigate("Expenses")}>
+                  Record first expense <ArrowRight size={14} />
+                </button>
+              </div>
+            )}
+          </section>
         </section>
       )}
 

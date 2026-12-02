@@ -1,8 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, Plus, RefreshCw, Search, ShoppingCart, Wrench } from "lucide-react";
-import WorkshopWorkspace from "@/components/WorkshopWorkspace";
+import { ChevronDown, Plus, RefreshCw, Search, ShoppingCart } from "lucide-react";
 
 type Product = { id: string; name: string; sku: string; stock: number; selling_price: number; active: boolean };
 type Customer = { id: string; full_name: string; phone: string | null; email: string | null; motorcycle_details: string | null };
@@ -62,7 +61,6 @@ export default function SalesWorkspace({
   const [search, setSearch] = useState("");
   const [productSearch, setProductSearch] = useState("");
   const [productPickerOpen, setProductPickerOpen] = useState(false);
-  const [salesPane, setSalesPane] = useState<"checkout" | "workshop">("checkout");
   const productPickerRef = useRef<HTMLDivElement>(null);
   const productSearchInputRef = useRef<HTMLInputElement>(null);
 
@@ -173,8 +171,8 @@ export default function SalesWorkspace({
 
   return <div className="space-y-5">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <div><div className="tag">PANTHER GARAGE · OPERATIONS</div><h2 className="mt-2 text-xl font-bold">{mode === "Sales" ? "Sales & service" : "Customer register"}</h2>
-        <p className="muted mt-1 text-xs">{mode === "Sales" ? "Create one invoice for stocked or used parts, with optional workshop service." : "Keep customer contact and motorcycle details in one place."}</p>
+      <div><div className="tag">PANTHER GARAGE · OPERATIONS</div><h2 className="mt-2 text-xl font-bold">{mode === "Sales" ? "New sale" : "Customer register"}</h2>
+        <p className="muted mt-1 text-xs">{mode === "Sales" ? "Build a clear invoice and record payment. For tracked or existing workshop jobs, use Repairs." : "Keep customer contact and motorcycle details in one place."}</p>
       </div>
       <button onClick={() => void load()} className="btn btn-ghost text-xs"><RefreshCw size={14}/> Refresh</button>
     </div>
@@ -190,14 +188,9 @@ export default function SalesWorkspace({
       <div className="card"><div className="flex items-center justify-between p-5"><h3 className="font-bold">Customers <span className="muted">({customers.length})</span></h3><div className="flex items-center gap-2 rounded-lg border border-line px-3 py-2"><Search size={14}/><input className="w-36 bg-transparent text-xs outline-none" placeholder="Search customers" value={search} onChange={(event) => setSearch(event.target.value)}/></div></div>
         <div className="table-wrap"><table><thead><tr><th>NAME</th><th>PHONE</th><th>MOTORCYCLE</th><th>EMAIL</th></tr></thead><tbody>{visibleCustomers.map((customer) => <tr key={customer.id}><td className="font-semibold">{customer.full_name}</td><td>{customer.phone || "—"}</td><td>{customer.motorcycle_details || "—"}</td><td>{customer.email || "—"}</td></tr>)}</tbody></table>{!visibleCustomers.length && <p className="muted p-5 text-sm">No customers found.</p>}</div>
       </div>
-    </div> : <>
-      <div className="flex flex-wrap gap-2" role="tablist" aria-label="Sales workspace">
-        <button type="button" role="tab" aria-selected={salesPane === "checkout"} onClick={() => setSalesPane("checkout")} className={`btn text-xs ${salesPane === "checkout" ? "btn-primary" : "btn-ghost"}`}><ShoppingCart size={14}/> New sale</button>
-        <button type="button" role="tab" aria-selected={salesPane === "workshop"} onClick={() => setSalesPane("workshop")} className={`btn text-xs ${salesPane === "workshop" ? "btn-primary" : "btn-ghost"}`}><Wrench size={14}/> Existing workshop jobs</button>
-      </div>
-      {salesPane === "workshop" ? <WorkshopWorkspace products={products}/> : <div className="grid gap-4 xl:grid-cols-[1fr_.9fr]">
+    </div> : <div className="grid gap-4 xl:grid-cols-[1fr_.9fr]">
         <div className="card space-y-4 p-5">
-          <div className="flex items-center gap-2 font-bold"><ShoppingCart size={17}/> New sale</div>
+          <div className="flex items-center gap-2 font-bold"><ShoppingCart size={17}/> 1. Build invoice</div>
           <label className="block text-xs muted">Customer (optional)<select className="field mt-1" value={selectedCustomer} onChange={(event) => setSelectedCustomer(event.target.value)}><option value="">Walk-in customer</option>{customers.map((customer) => <option value={customer.id} key={customer.id}>{customer.full_name}{customer.phone ? ` · ${customer.phone}` : ""}</option>)}</select></label>
           <div className="grid items-end gap-2 sm:grid-cols-[1fr_100px_auto]">
             <label className="block text-xs muted">Inventory product<div ref={productPickerRef} className="relative mt-1">
@@ -212,16 +205,16 @@ export default function SalesWorkspace({
             <label className="block text-xs muted">Qty<input className="field mt-1" type="number" min="1" max="1000" step="1" value={qty} onChange={(event) => setQty(event.target.value)}/></label>
             <button type="button" onClick={addStockToCart} className="btn btn-ghost"><Plus size={15}/> Add</button>
           </div>
-          <div className="rounded-xl border border-line p-4">
-            <h4 className="text-sm font-semibold">Used / second-hand part · not in inventory</h4>
-            <p className="muted mt-1 text-[11px]">This records the item and sale price on the invoice without creating or deducting inventory stock.</p>
+          <details className="rounded-xl border border-line p-4">
+            <summary className="cursor-pointer text-sm font-semibold">Add a used / second-hand part (optional)</summary>
+            <p className="muted mt-2 text-[11px]">This appears on the invoice without creating or deducting inventory stock.</p>
             <div className="mt-3 grid gap-2 sm:grid-cols-2"><label className="text-xs muted sm:col-span-2">Description<input className="field mt-1" maxLength={200} value={usedDescription} onChange={(event) => setUsedDescription(event.target.value)} placeholder="e.g. Used left mirror, second-hand"/></label>
               <label className="text-xs muted">Quantity<input className="field mt-1" type="number" min="1" max="1000" step="1" value={usedQty} onChange={(event) => setUsedQty(event.target.value)}/></label>
               <label className="text-xs muted">Sale price per item (RWF)<input className="field mt-1" type="number" min="1" step="1" value={usedPrice} onChange={(event) => setUsedPrice(event.target.value)} placeholder="Required"/></label>
               <label className="text-xs muted sm:col-span-2">Purchase cost per item (RWF, optional)<input className="field mt-1" type="number" min="0" step="1" value={usedCost} onChange={(event) => setUsedCost(event.target.value)} placeholder="Leave blank if unknown"/><span className="muted mt-1 block text-[10px]">If unknown, profit reporting will be marked incomplete rather than assuming zero cost.</span></label>
             </div>
             <button type="button" onClick={addUsedPart} className="btn btn-ghost mt-3 text-xs"><Plus size={14}/> Add used part to invoice</button>
-          </div>
+          </details>
           <div className="table-wrap"><table><thead><tr><th>ITEM</th><th>TYPE / SKU</th><th>QTY</th><th>LISTED PRICE</th><th>SALE PRICE / UNIT</th><th>ABOVE-LIST PREMIUM</th><th>LINE TOTAL</th><th></th></tr></thead><tbody>{cart.map((item) => {
             const listPrice = Number(item.catalog_unit_price || item.unit_price);
             const linePremium = item.item_type === "STOCK" ? Math.max(0, item.unit_price - listPrice) * item.quantity : 0;
@@ -229,7 +222,7 @@ export default function SalesWorkspace({
           })}</tbody></table>{!cart.length && <p className="muted p-4 text-xs">Add an inventory item or a used part to start an invoice.</p>}</div>
           <div className="flex justify-between text-sm"><span className="muted">Parts subtotal</span><b>{money(stockLinesTotal)}</b></div>
           <label className="block text-xs muted">Discount (RWF)<input className="field mt-1" type="number" min="0" step="1" max={subtotal} value={discount} onChange={(event) => setDiscount(event.target.value)}/></label>
-          <label className="flex items-start gap-3 rounded-xl border border-line p-4 text-sm"><input type="checkbox" checked={servicePerformed} onChange={(event) => setServicePerformed(event.target.checked)}/><span><b>Repair / maintenance service included</b><span className="muted mt-1 block text-xs">Leave unchecked or enter a zero fee when no service was performed.</span></span></label>
+          <label className="flex items-start gap-3 rounded-xl border border-line p-4 text-sm"><input type="checkbox" checked={servicePerformed} onChange={(event) => setServicePerformed(event.target.checked)}/><span><b>Include a service fee on this invoice (optional)</b><span className="muted mt-1 block text-xs">For tracked workshop jobs, including existing jobs, use Repairs.</span></span></label>
           {servicePerformed && <div className="grid gap-3 rounded-xl border border-lime/20 bg-lime/[.03] p-4 sm:grid-cols-2">
             <label className="block text-xs muted">Repair / maintenance fee (RWF)<input className="field mt-1" type="number" min="0" step="1" value={serviceFee} onChange={(event) => setServiceFee(event.target.value)}/></label>
             <label className="block text-xs muted">Mechanic<select className="field mt-1" value={mechanicId} onChange={(event) => setMechanicId(event.target.value)}><option value="">Choose a mechanic</option>{mechanics.map((mechanic) => <option key={mechanic.id} value={mechanic.id}>{mechanic.full_name}</option>)}</select></label>
@@ -239,7 +232,7 @@ export default function SalesWorkspace({
           <div className="flex justify-between border-t border-line pt-3"><span className="font-bold">Total due</span><strong className="lime text-xl">{money(total)}</strong></div>
         </div>
         <form onSubmit={checkout} className="card space-y-4 p-5">
-          <h3 className="font-bold">Payment & completion</h3>
+          <h3 className="font-bold">2. Review payment</h3>
           <label className="block text-xs muted">Payment method<select className="field mt-1" value={payment} onChange={(event) => setPayment(event.target.value)}><option value="CASH">Cash</option><option value="MOBILE_MONEY">Mobile Money</option><option value="BANK_TRANSFER">Bank transfer</option><option value="CARD">Card</option><option value="CREDIT">Credit / partial payment</option></select></label>
           <label className="block text-xs muted">Amount received (RWF)<input className="field mt-1" type="number" min="0" step="1" required value={paid} onChange={(event) => setPaid(event.target.value)} placeholder={payment === "CREDIT" ? "Enter amount received" : "Enter full amount"}/></label>
           {aboveListPremium > 0 && <div className="rounded-lg border border-lime/40 bg-lime/10 p-3 text-sm"><div className="flex justify-between"><span className="muted">Above-list premium · before invoice discount</span><b className="lime">{money(aboveListPremium)}</b></div><p className="muted mt-1 text-[11px]">This is the amount sold above catalog prices, not gross profit. Enter each agreed sale price on its item line.</p></div>}
@@ -248,7 +241,6 @@ export default function SalesWorkspace({
           <div className="muted text-[11px]">The invoice records the logged-in employee, sale date, line items and any included service details.</div>
         </form>
       </div>}
-    </>}
     {loading && <p className="muted text-xs">Loading live records…</p>}
   </div>;
 }
